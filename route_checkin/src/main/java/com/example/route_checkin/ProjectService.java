@@ -4,6 +4,7 @@ import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -69,6 +70,7 @@ public class ProjectService {
             "SELECT r.role_code FROM user_role ur JOIN app_role r ON r.role_id = ur.role_id WHERE ur.user_id = ?",
             String.class, id));
         result.put("pointsBalance", balance(id));
+        result.put("platformRewardsUnlimited", ((List<?>) result.get("roles")).contains("ADMIN"));
         return result;
     }
 
@@ -76,13 +78,14 @@ public class ProjectService {
     public long register(ApiController.RegisterRequest request) {
         if (request.username() == null || !request.username().matches("[A-Za-z0-9_]{3,50}")
                 || request.password() == null || request.password().length() < 8
-                || request.nickname() == null || request.nickname().isBlank()) {
-            throw bad("用户名需为3到50位字母数字或下划线，密码至少8位，昵称不能为空");
+                || request.password().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72
+                || request.nickname() == null || request.nickname().isBlank() || request.nickname().trim().length() > 50) {
+            throw bad("用户名需为3到50位字母数字或下划线，密码至少8位且不能过长，昵称需为1到50字");
         }
         try {
             long id = insert(
                 "INSERT INTO app_user(username,password_hash,nickname,account_status) VALUES(?,?,?,'PENDING')",
-                request.username(), encoder.encode(request.password()), request.nickname());
+                request.username(), encoder.encode(request.password()), request.nickname().trim());
             jdbc.update("INSERT INTO user_role(user_id,role_id) SELECT ?,role_id FROM app_role WHERE role_code='USER'", id);
             return id;
         } catch (DuplicateKeyException ex) {
@@ -110,7 +113,22 @@ public class ProjectService {
     public List<Map<String, Object>> listRoutes(String keyword, String q, int page, int size) {
         if (page < 0 || size < 1 || size > 100) throw bad("page需≥0，size需为1到100");
         if (q != null && q.length() > 100) throw bad("搜索词最多100字");
-        return routes.listPublished(keyword, q, size, (long) page * size);
+        return routes.listPublished(keyword, q, size, (long) page * size, "newest");
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> routePage(String keyword, String q, int page, int size, String sort) {
+        if (page < 0 || size < 1 || size > 100) throw bad("page需≥0，size需为1到100");
+        if (q != null && q.length() > 100) throw bad("搜索词最多100字");
+        if (keyword != null && keyword.length() > 50) throw bad("标签最多50字");
+        if (sort == null || !List.of("newest", "favorites", "checkins", "duration").contains(sort))
+            throw bad("排序方式无效");
+        long total = routes.countPublished(keyword, q);
+        long pages = total / size + (total % size == 0 ? 0 : 1);
+        int actualPage = total == 0 ? 0 : (int) Math.min(page, pages - 1);
+        var content = routes.listPublished(keyword, q, size, (long) actualPage * size, sort);
+        return Map.of("content", content, "totalElements", total, "totalPages", pages,
+            "page", actualPage, "size", size, "sort", sort);
     }
 
     public Map<String, Object> routeDetail(long id) {
@@ -119,7 +137,48 @@ public class ProjectService {
         Map<String, Object> result = new HashMap<>(detail);
         result.put("points", routes.points(id));
         result.put("keywords", routes.keywords(id));
+        result.put("keywordIds", jdbc.queryForList("SELECT keyword_id FROM route_keyword WHERE route_id=? ORDER BY keyword_id", Long.class, id));
         return result;
+    }
+
+    public Map<String, Object> interaction(long id, String username) {
+        Map<String, Object> route = publishedRoute(id);
+        long uid = userId(username);
+        Map<String, Object> result = new HashMap<>();
+        result.put("liked", jdbc.queryForObject("SELECT COUNT(*) FROM route_like WHERE route_id=? AND user_id=? AND is_active=1", Integer.class, id, uid) > 0);
+        result.put("favorited", jdbc.queryForObject("SELECT COUNT(*) FROM route_favorite WHERE route_id=? AND user_id=? AND is_active=1", Integer.class, id, uid) > 0);
+        result.put("checkedIn", jdbc.queryForObject("SELECT COUNT(*) FROM route_checkin WHERE route_id=? AND user_id=?", Integer.class, id, uid) > 0);
+        result.put("ownRoute", number(route.get("publisher_id")) == uid);
+        return result;
+    }
+
+    public Map<String, Object> reviewDetail(long id) {
+        Map<String, Object> result = new HashMap<>(row("""
+            SELECT r.route_id AS routeId,r.title,r.description,r.cover_url AS coverUrl,
+                   r.publisher_id AS publisherId,u.username AS publisherUsername,u.nickname AS publisherNickname,
+                   r.route_kind AS routeKind,r.route_status AS routeStatus,r.recommended_minutes AS recommendedMinutes,
+                   r.available_from AS availableFrom,r.available_until AS availableUntil,
+                   r.checkin_bonus_points AS checkinBonusPoints,
+                   r.reward_total_slots AS rewardTotalSlots,r.reward_claimed_slots AS rewardClaimedSlots,
+                   r.reward_deadline AS rewardDeadline,r.reward_escrow_points AS rewardEscrowPoints,
+                   r.reward_refund_reason AS rewardRefundReason,r.version,r.created_at AS createdAt,
+                   r.published_at AS publishedAt,r.reviewed_at AS reviewedAt,r.reviewed_by AS reviewedBy
+            FROM `route` r JOIN app_user u ON u.user_id=r.publisher_id WHERE r.route_id=?
+            """, id));
+        result.put("points", routes.points(id));
+        result.put("keywords", routes.keywords(id));
+        result.put("keywordIds", jdbc.queryForList("SELECT keyword_id FROM route_keyword WHERE route_id=? ORDER BY keyword_id", Long.class, id));
+        return result;
+    }
+
+    @Transactional
+    public long ensureKeyword(String name) {
+        if (name == null || name.isBlank() || name.trim().length() > 50) throw bad("标签长度需为1到50");
+        String tag = name.trim();
+        jdbc.update("INSERT INTO keyword(keyword_name) VALUES(?) ON DUPLICATE KEY UPDATE keyword_id=LAST_INSERT_ID(keyword_id)", tag);
+        Map<String, Object> keyword = row("SELECT keyword_id,is_active FROM keyword WHERE keyword_name=?", tag);
+        if (number(keyword.get("is_active")) != 1) throw bad("该标签已停用，请选择其他标签");
+        return number(keyword.get("keyword_id"));
     }
 
     public List<Map<String, Object>> mapPoints() {
@@ -130,14 +189,62 @@ public class ProjectService {
             """);
     }
 
+    public List<Map<String, Object>> adminKeywords() {
+        return jdbc.queryForList("""
+            SELECT k.keyword_id AS keywordId,k.keyword_name AS keywordName,k.is_active AS active,
+                   (SELECT COUNT(*) FROM route_keyword rk WHERE rk.keyword_id=k.keyword_id) AS routeCount
+            FROM keyword k ORDER BY k.is_active DESC,k.keyword_id DESC
+            """);
+    }
+
+    public List<Map<String, Object>> adminMapPoints() {
+        return jdbc.queryForList("""
+            SELECT p.point_id AS pointId,p.point_name AS pointName,p.point_status AS pointStatus,
+                   p.address_text AS addressText,u.nickname AS creatorNickname,
+                   (SELECT COUNT(*) FROM route_point rp WHERE rp.point_id=p.point_id) AS routeCount
+            FROM map_point p JOIN app_user u ON u.user_id=p.created_by
+            ORDER BY p.point_status,p.point_id DESC
+            """);
+    }
+
+    @Transactional
+    public void setKeywordActive(long id, Boolean active) {
+        if (active == null) throw bad("请指定标签是否启用");
+        row("SELECT keyword_id FROM keyword WHERE keyword_id=? FOR UPDATE", id);
+        jdbc.update("UPDATE keyword SET is_active=? WHERE keyword_id=?", active ? 1 : 0, id);
+    }
+
+    @Transactional
+    public void setMapPointActive(long id, Boolean active) {
+        if (active == null) throw bad("请指定点位是否启用");
+        row("SELECT point_id FROM map_point WHERE point_id=? FOR UPDATE", id);
+        jdbc.update("UPDATE map_point SET point_status=? WHERE point_id=?", active ? "ACTIVE" : "DISABLED", id);
+    }
+
     public List<Map<String, Object>> keywords() {
         return jdbc.queryForList(
             "SELECT keyword_id AS keywordId,keyword_name AS keywordName FROM keyword WHERE is_active=1 ORDER BY keyword_id");
     }
 
+    public Map<String, Object> myInteractions(String username) {
+        long uid = userId(username);
+        String columns = "SELECT r.route_id AS routeId,r.title,r.route_status AS routeStatus,r.cover_url AS coverUrl,";
+        String joins = " JOIN `route` r ON r.route_id=i.route_id WHERE i.user_id=?";
+        var favorites = jdbc.queryForList(columns + "i.updated_at AS interactedAt FROM route_favorite i" + joins
+            + " AND i.is_active=1 ORDER BY i.updated_at DESC,i.favorite_id DESC", uid);
+        var likes = jdbc.queryForList(columns + "i.updated_at AS interactedAt FROM route_like i" + joins
+            + " AND i.is_active=1 ORDER BY i.updated_at DESC,i.like_id DESC", uid);
+        var checkins = jdbc.queryForList(columns + "i.checked_in_at AS interactedAt,i.note FROM route_checkin i" + joins
+            + " ORDER BY i.checked_in_at DESC,i.checkin_id DESC", uid);
+        return Map.of("favorites", favorites, "likes", likes, "checkins", checkins);
+    }
+
     public List<Map<String, Object>> myRoutes(String username) {
         return jdbc.queryForList("""
             SELECT route_id AS routeId,title,route_kind AS routeKind,route_status AS routeStatus,
+                   checkin_bonus_points AS checkinBonusPoints,reward_total_slots AS rewardTotalSlots,
+                   reward_claimed_slots AS rewardClaimedSlots,reward_deadline AS rewardDeadline,
+                   reward_escrow_points AS rewardEscrowPoints,reward_refund_reason AS rewardRefundReason,
                    created_at AS createdAt FROM `route`
             WHERE publisher_id=? ORDER BY created_at DESC,route_id DESC
             """, userId(username));
@@ -145,22 +252,25 @@ public class ProjectService {
 
     public List<Map<String, Object>> pendingRoutes() {
         return jdbc.queryForList("""
-            SELECT route_id AS routeId,title,publisher_id AS publisherId,created_at AS createdAt
+            SELECT route_id AS routeId,title,publisher_id AS publisherId,version,created_at AS createdAt
             FROM `route` WHERE route_status='PENDING' ORDER BY created_at
             """);
     }
 
     public List<Map<String, Object>> pendingUsers() {
         return jdbc.queryForList("""
-            SELECT user_id AS userId,username,nickname,registered_at AS registeredAt
+            SELECT user_id AS userId,username,nickname,account_status AS accountStatus,registered_at AS registeredAt
             FROM app_user WHERE account_status='PENDING' ORDER BY registered_at
             """);
     }
 
     public List<Map<String, Object>> adminUsers() {
         return jdbc.queryForList("""
-            SELECT user_id AS userId,username,nickname,account_status AS accountStatus
-            FROM app_user ORDER BY user_id DESC LIMIT 100
+            SELECT u.user_id AS userId,u.username,u.nickname,u.account_status AS accountStatus,
+                   u.registered_at AS registeredAt,u.reviewed_at AS reviewedAt,u.reviewed_by AS reviewedBy,
+                   (SELECT GROUP_CONCAT(r.role_name SEPARATOR '、') FROM user_role ur
+                    JOIN app_role r ON r.role_id=ur.role_id WHERE ur.user_id=u.user_id) AS roleNames
+            FROM app_user u ORDER BY user_id DESC LIMIT 100
             """);
     }
 
@@ -187,7 +297,9 @@ public class ProjectService {
     public long createMapPoint(String username, ApiController.MapPointRequest request) {
         if (request.name() == null || request.name().isBlank() || request.longitude() == null
                 || request.latitude() == null || request.longitude() < -180 || request.longitude() > 180
-                || request.latitude() < -90 || request.latitude() > 90) throw bad("点位名称和合法经纬度必填");
+                || request.latitude() < -90 || request.latitude() > 90
+                || !Double.isFinite(request.longitude()) || !Double.isFinite(request.latitude())
+                || request.name().length() > 100 || (request.address() != null && request.address().length() > 255)) throw bad("点位名称和合法经纬度必填");
         return insert("""
             INSERT INTO map_point(point_name,longitude,latitude,address_text,created_by,point_status)
             VALUES(?,?,?,?,?,'ACTIVE')
@@ -196,38 +308,134 @@ public class ProjectService {
 
     @Transactional
     public long createKeyword(String name) {
-        if (name == null || name.isBlank() || name.length() > 50) throw bad("关键词长度需为1到50");
+        if (name == null || name.isBlank() || name.length() > 50) throw bad("标签长度需为1到50");
         try {
             return insert("INSERT INTO keyword(keyword_name) VALUES(?)", name);
         } catch (DuplicateKeyException ex) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "关键词已存在");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "标签已存在");
         }
+    }
+
+    private boolean validImageUrl(String value) {
+        return value == null || value.isBlank() || value.matches("/media/[a-f0-9-]+\\.png")
+            || value.matches("https?://[^\\s]+");
     }
 
     @Transactional
     public long createRoute(String username, ApiController.RouteRequest request) {
         long publisher = userId(username);
+        validateRoute(publisher, request);
+        String kind = request.routeKind() == null ? "NORMAL" : request.routeKind();
+        int bonus = rewardPoints(request);
+        if (kind.equals("NORMAL") && bonus > 0)
+            jdbc.queryForObject("SELECT user_id FROM app_user WHERE user_id=? FOR UPDATE",Long.class,publisher);
+        long id = insert("""
+            INSERT INTO `route`(title,description,cover_url,publisher_id,route_kind,route_status,
+            recommended_minutes,available_from,available_until,checkin_bonus_points)
+            VALUES(?,?,?,?,?,'PENDING',?,?,?,?)
+            """, request.title().trim(), request.description() == null ? "" : request.description().trim(), request.coverUrl(), publisher, kind, request.recommendedMinutes() == null ? 60 : request.recommendedMinutes(),
+            request.availableFrom() == null ? null : Timestamp.valueOf(request.availableFrom()),
+            request.availableUntil() == null ? null : Timestamp.valueOf(request.availableUntil()), bonus);
+        saveRouteRelations(id, request);
+        reserveBounty(id, publisher, request);
+        return id;
+    }
+
+    private long value(Map<String,Object> route, String key) {
+        return route.get(key) instanceof Number n ? n.longValue() : 0L;
+    }
+
+    private long lockedBalance(long user) {
+        return jdbc.queryForObject("SELECT COALESCE(SUM(change_points),0) FROM point_ledger WHERE user_id=? FOR UPDATE",Long.class,user);
+    }
+
+    private boolean sameBounty(Map<String,Object> current, ApiController.RouteRequest request) {
+        String kind = request.routeKind() == null ? "NORMAL" : request.routeKind();
+        return "NORMAL".equals(current.get("route_kind")) && "NORMAL".equals(kind)
+            && value(current,"checkin_bonus_points") == rewardPoints(request)
+            && value(current,"reward_total_slots") == (request.rewardTotalSlots() == null ? 0 : request.rewardTotalSlots())
+            && java.util.Objects.equals(databaseTime(current.get("reward_deadline")), request.rewardDeadline());
+    }
+
+    private void bountyLedger(long user, int delta, String type, String key, long route, Long checkin, String reason) {
+        jdbc.update("INSERT INTO point_ledger(user_id,change_points,event_type,event_key,route_id,checkin_id,remark) VALUES(?,?,?,?,?,?,?)",
+            user,delta,type,key,route,checkin,reason);
+    }
+
+    private void reserveBounty(long id, long publisher, ApiController.RouteRequest request) {
+        int points = rewardPoints(request);
+        if (!"OFFICIAL_EVENT".equals(request.routeKind()) && points > 0) {
+            int total = Math.multiplyExact(points, request.rewardTotalSlots());
+            jdbc.queryForObject("SELECT user_id FROM app_user WHERE user_id=? FOR UPDATE",Long.class,publisher);
+            if (lockedBalance(publisher) < total) throw bad("可用积分不足，悬赏需预扣 " + total + " 积分");
+            long batch = jdbc.queryForObject("SELECT reward_batch FROM `route` WHERE route_id=?",Long.class,id) + 1;
+            bountyLedger(publisher,-total,"BOUNTY_HOLD","BOUNTY_HOLD:"+id+":"+batch,id,null,"路线悬赏预扣："+request.rewardTotalSlots()+"份，每份"+points+"积分");
+            jdbc.update("UPDATE `route` SET reward_total_slots=?,reward_claimed_slots=0,reward_deadline=?,reward_escrow_points=?,reward_batch=?,reward_refund_reason=NULL WHERE route_id=?",
+                request.rewardTotalSlots(),Timestamp.valueOf(request.rewardDeadline()),total,batch,id);
+        } else {
+            jdbc.update("UPDATE `route` SET reward_total_slots=0,reward_claimed_slots=0,reward_deadline=NULL,reward_escrow_points=0,reward_refund_reason=NULL WHERE route_id=?",id);
+        }
+    }
+
+    private boolean refundBountyLocked(Map<String,Object> route, String reason) {
+        int held = (int) value(route,"reward_escrow_points");
+        if (held <= 0) return false;
+        long id = value(route,"route_id"), publisher = value(route,"publisher_id"), batch = value(route,"reward_batch");
+        jdbc.queryForObject("SELECT user_id FROM app_user WHERE user_id=? FOR UPDATE",Long.class,publisher);
+        bountyLedger(publisher,held,"BOUNTY_REFUND","BOUNTY_REFUND:"+id+":"+batch,id,null,"未领取悬赏退回："+reason);
+        jdbc.update("UPDATE `route` SET reward_escrow_points=0,reward_refund_reason=? WHERE route_id=?",reason,id);
+        route.put("reward_escrow_points",0); route.put("reward_refund_reason",reason);
+        return true;
+    }
+
+    private boolean refundIfExpired(Map<String,Object> route, LocalDateTime now) {
+        LocalDateTime deadline = databaseTime(route.get("reward_deadline"));
+        return deadline != null && !now.isBefore(deadline) && refundBountyLocked(route,"EXPIRED");
+    }
+
+    @Transactional
+    public boolean refundExpiredReward(long id) {
+        return refundIfExpired(row("SELECT * FROM `route` WHERE route_id=? FOR UPDATE",id),LocalDateTime.now());
+    }
+
+    private int rewardPoints(ApiController.RouteRequest request) {
+        return request.checkinBonusPoints() == null ? ("OFFICIAL_EVENT".equals(request.routeKind()) ? 100 : 0) : request.checkinBonusPoints();
+    }
+
+    private void validateRoute(long publisher, ApiController.RouteRequest request) {
+        validateRoute(publisher, request, false);
+    }
+
+    private void validateRoute(long publisher, ApiController.RouteRequest request, boolean preserveBounty) {
         if (request.title() == null || request.title().isBlank()
-                || request.description() == null || request.description().isBlank()
+                || (request.description() != null && request.description().length() > 5000)
                 || request.title().length() > 120
-                || (request.coverUrl() != null && request.coverUrl().length() > 500)
-                || request.recommendedMinutes() == null || request.recommendedMinutes() <= 0
+                || (request.coverUrl() != null && (request.coverUrl().length() > 500 || !validImageUrl(request.coverUrl())))
+                || (request.recommendedMinutes() != null && request.recommendedMinutes() <= 0)
                 || request.pointIds() == null || request.pointIds().size() < 2
                 || request.pointIds().size() > 100
                 || new HashSet<>(request.pointIds()).size() != request.pointIds().size()
-                || request.pointIds().contains(null)) throw bad("路线标题、介绍、时长及至少两个不重复点位必填");
+                || request.pointIds().stream().anyMatch(java.util.Objects::isNull)) throw bad("请填写标题、合法图片地址、正数时长及2到100个不重复点位；介绍最多5000字");
         String kind = request.routeKind() == null ? "NORMAL" : request.routeKind();
         if (!kind.equals("NORMAL") && !kind.equals("OFFICIAL_EVENT")) throw bad("路线类型无效");
-        int bonus = request.checkinBonusPoints() == null ? 0 : request.checkinBonusPoints();
-        if (bonus < 0 || bonus > 1000) throw bad("额外奖励需为0到1000积分");
+        int bonus = rewardPoints(request);
+        if (bonus < 0 || bonus > 1000) throw bad("活动奖励需为0到1000积分");
+        if (kind.equals("NORMAL") && bonus > 0) {
+            if (request.rewardTotalSlots() == null || request.rewardTotalSlots() < 1 || request.rewardTotalSlots() > 10000
+                    || request.rewardDeadline() == null || (!preserveBounty && !request.rewardDeadline().isAfter(LocalDateTime.now())))
+                throw bad("悬赏需设置1到10000个名额及未来的奖励截止时间");
+        } else if ((request.rewardTotalSlots() != null && request.rewardTotalSlots() != 0) || request.rewardDeadline() != null) {
+            throw bad("只有开启悬赏的普通路线需要名额和奖励截止时间");
+        }
+        if (kind.equals("OFFICIAL_EVENT") && bonus < 1) throw bad("官方活动奖励需为1到1000积分");
         if (request.availableFrom() != null && request.availableUntil() != null
                 && !request.availableUntil().isAfter(request.availableFrom())) throw bad("结束时间必须晚于开始时间");
         if (kind.equals("OFFICIAL_EVENT")) {
             if (request.availableFrom() == null || request.availableUntil() == null) throw bad("官方活动必须设置有效期");
             Integer official = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM user_role ur JOIN app_role r ON r.role_id=ur.role_id WHERE ur.user_id=? AND r.role_code='OFFICIAL'",
+                "SELECT COUNT(*) FROM user_role ur JOIN app_role r ON r.role_id=ur.role_id WHERE ur.user_id=? AND r.role_code IN ('OFFICIAL','ADMIN')",
                 Integer.class, publisher);
-            if (official == null || official == 0) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "需要官方人员角色");
+            if (official == null || official == 0) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "需要管理员或官方人员角色");
         }
         for (Long pointId : request.pointIds()) {
             Integer count = jdbc.queryForObject(
@@ -235,37 +443,87 @@ public class ProjectService {
             if (count == null || count == 0) throw bad("点位不存在或已停用: " + pointId);
         }
         List<Long> keywords = request.keywordIds() == null ? List.of() : request.keywordIds();
-        if (keywords.size() > 20 || keywords.contains(null)
-                || new HashSet<>(keywords).size() != keywords.size()) throw bad("关键词不能重复且最多20个");
+        if (keywords.size() > 20 || keywords.stream().anyMatch(java.util.Objects::isNull)
+                || new HashSet<>(keywords).size() != keywords.size()) throw bad("标签不能重复且最多20个");
         for (Long keywordId : keywords) {
             Integer count = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM keyword WHERE keyword_id=? AND is_active=1", Integer.class, keywordId);
-            if (count == null || count == 0) throw bad("关键词不存在或已停用: " + keywordId);
+            if (count == null || count == 0) throw bad("标签不存在或已停用: " + keywordId);
         }
-        long id = insert("""
-            INSERT INTO `route`(title,description,cover_url,publisher_id,route_kind,route_status,
-            recommended_minutes,available_from,available_until,checkin_bonus_points)
-            VALUES(?,?,?,?,?,'PENDING',?,?,?,?)
-            """, request.title(), request.description(), request.coverUrl(), publisher, kind, request.recommendedMinutes(),
-            request.availableFrom() == null ? null : Timestamp.valueOf(request.availableFrom()),
-            request.availableUntil() == null ? null : Timestamp.valueOf(request.availableUntil()), bonus);
+        List<ApiController.PointContent> contents = request.pointContents() == null ? List.of() : request.pointContents();
+        if (contents.size() > request.pointIds().size()) throw bad("点位配图不能多于路线点位数");
+        var seen = new HashSet<Long>();
+        for (var content : contents) {
+            if (content == null || content.pointId() == null || !request.pointIds().contains(content.pointId())
+                    || !seen.add(content.pointId()) || (content.description() != null && content.description().length() > 2000)
+                    || (content.imageUrl() != null && (content.imageUrl().length() > 500 || !validImageUrl(content.imageUrl()))))
+                throw bad("点位介绍最多2000字，图片需为合法地址，且点位不能重复或属于其他路线");
+        }
+    }
+
+    private void saveRouteRelations(long id, ApiController.RouteRequest request) {
+        Map<Long, ApiController.PointContent> contents = new HashMap<>();
+        if (request.pointContents() != null) request.pointContents().forEach(c -> contents.put(c.pointId(), c));
         for (int i = 0; i < request.pointIds().size(); i++) {
-            jdbc.update("INSERT INTO route_point(route_id,sequence_no,point_id) VALUES(?,?,?)",
-                id, i + 1, request.pointIds().get(i));
+            long pointId = request.pointIds().get(i);
+            var content = contents.get(pointId);
+            jdbc.update("INSERT INTO route_point(route_id,sequence_no,point_id,description,image_url) VALUES(?,?,?,?,?)",
+                id, i + 1, pointId, content == null ? null : content.description(), content == null ? null : content.imageUrl());
         }
-        for (Long keywordId : keywords) {
+        if (request.keywordIds() != null) for (Long keywordId : request.keywordIds())
             jdbc.update("INSERT INTO route_keyword(route_id,keyword_id) VALUES(?,?)", id, keywordId);
-        }
-        return id;
+    }
+
+    public Map<String, Object> ownRouteDetail(long id, String username) {
+        long owner = number(row("SELECT publisher_id FROM `route` WHERE route_id=?", id).get("publisher_id"));
+        if (owner != userId(username)) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "只能查看自己的未公开路线");
+        return reviewDetail(id);
+    }
+
+    @Transactional
+    public void updateRoute(long id, String username, ApiController.RouteRequest request) {
+        long publisher = userId(username);
+        Map<String, Object> current = row("SELECT * FROM `route` WHERE route_id=? FOR UPDATE", id);
+        if (number(current.get("publisher_id")) != publisher)
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "只能编辑自己的路线");
+        if (request.expectedVersion() == null || number(current.get("version")) != request.expectedVersion())
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "路线已被修改，请重新打开编辑页面");
+        boolean preserveBounty = sameBounty(current, request)
+            && (current.get("reward_refund_reason") == null || "EXPIRED".equals(current.get("reward_refund_reason")));
+        validateRoute(publisher, request, preserveBounty);
+        if (preserveBounty) refundIfExpired(current, LocalDateTime.now());
+        else refundBountyLocked(current, "EDITED");
+        jdbc.update("""
+            UPDATE `route` SET title=?,description=?,cover_url=?,route_kind=?,recommended_minutes=?,
+              available_from=?,available_until=?,checkin_bonus_points=?,route_status='PENDING',
+              published_at=NULL,reviewed_at=NULL,reviewed_by=NULL,version=version+1 WHERE route_id=?
+            """, request.title().trim(), request.description() == null ? "" : request.description().trim(), request.coverUrl(),
+            request.routeKind() == null ? "NORMAL" : request.routeKind(), request.recommendedMinutes() == null ? 60 : request.recommendedMinutes(),
+            request.availableFrom() == null ? null : Timestamp.valueOf(request.availableFrom()),
+            request.availableUntil() == null ? null : Timestamp.valueOf(request.availableUntil()),
+            rewardPoints(request), id);
+        jdbc.update("DELETE FROM route_point WHERE route_id=?", id);
+        jdbc.update("DELETE FROM route_keyword WHERE route_id=?", id);
+        saveRouteRelations(id, request);
+        if (!preserveBounty) reserveBounty(id, publisher, request);
     }
 
     @Transactional
     public void reviewRoute(long routeId, String admin, boolean approve) {
-        String status = (String) row("SELECT route_status FROM `route` WHERE route_id=? FOR UPDATE", routeId)
-            .get("route_status");
+        reviewRoute(routeId, admin, approve, null);
+    }
+
+    @Transactional
+    public void reviewRoute(long routeId, String admin, boolean approve, Long version) {
+        var current = row("SELECT * FROM `route` WHERE route_id=? FOR UPDATE", routeId);
+        String status = (String) current.get("route_status");
+        if (version != null && number(current.get("version")) != version)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "路线内容已更新，请重新查看后审核");
         if (!"PENDING".equals(status)) throw new ResponseStatusException(HttpStatus.CONFLICT, "仅待审核路线可审核");
         int points = jdbc.queryForObject("SELECT COUNT(*) FROM route_point WHERE route_id=?", Integer.class, routeId);
         if (approve && points < 2) throw bad("路线至少需要两个点位");
+        if (approve) refundIfExpired(current, LocalDateTime.now());
+        else refundBountyLocked(current, "REJECTED");
         jdbc.update("""
             UPDATE `route` SET route_status=?, reviewed_by=?, reviewed_at=NOW(),
                 published_at=CASE WHEN ?='PUBLISHED' THEN NOW() ELSE NULL END WHERE route_id=?
@@ -295,7 +553,7 @@ public class ProjectService {
 
     private Map<String, Object> publishedRoute(long id) {
         Map<String, Object> route = row(
-            "SELECT route_id,publisher_id,route_status,available_from,available_until,checkin_bonus_points FROM `route` WHERE route_id=?",
+            "SELECT * FROM `route` WHERE route_id=? FOR UPDATE",
             id);
         if (!"PUBLISHED".equals(route.get("route_status")))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "路线尚未发布");
@@ -312,22 +570,11 @@ public class ProjectService {
             """, userId, delta, type, key, rule, likeId, favoriteId, checkinId, orderId, remark);
     }
 
-    private void award(long publisher, String code, String key, Long likeId, Long favoriteId, Long checkinId) {
-        Map<String, Object> rule = row("SELECT points,is_active FROM point_rule WHERE rule_code=?", code);
-        if (number(rule.get("is_active")) == 1 && number(rule.get("points")) > 0) {
-            ledger(publisher, ((Number) rule.get("points")).intValue(), "RULE_REWARD", key,
-                code, likeId, favoriteId, checkinId, null, null);
-        }
-    }
-
     @Transactional
     public void setInteraction(long routeId, String username, boolean like, boolean active) {
         long userId = userId(username);
-        Map<String, Object> route = publishedRoute(routeId);
-        long publisher = number(route.get("publisher_id"));
-        if (publisher == userId) throw bad("不能给自己的路线点赞或收藏");
+        publishedRoute(routeId);
         String table = like ? "route_like" : "route_favorite";
-        String keyColumn = like ? "like_id" : "favorite_id";
         String firstColumn = like ? "first_liked_at" : "first_favorited_at";
         if (!active) {
             jdbc.update("UPDATE " + table + " SET is_active=0,updated_at=NOW() WHERE user_id=? AND route_id=?",
@@ -340,12 +587,7 @@ public class ProjectService {
         if (added == 0) {
             jdbc.update("UPDATE " + table + " SET is_active=1,updated_at=NOW() WHERE user_id=? AND route_id=?",
                 userId, routeId);
-        } else {
-            long actionId = jdbc.queryForObject("SELECT " + keyColumn + " FROM " + table
-                + " WHERE user_id=? AND route_id=?", Long.class, userId, routeId);
-            award(publisher, like ? "PUBLISH_LIKE" : "PUBLISH_FAVORITE",
-                (like ? "LIKE:" : "FAVORITE:") + actionId,
-                like ? actionId : null, like ? null : actionId, null);
+
         }
     }
 
@@ -355,37 +597,60 @@ public class ProjectService {
         return total == null ? 0 : total;
     }
 
+    private LocalDateTime databaseTime(Object value) {
+        if (value == null) return null;
+        if (value instanceof LocalDateTime time) return time;
+        if (value instanceof Timestamp time) return time.toLocalDateTime();
+        throw new IllegalStateException("Unsupported database date type");
+    }
+
     @Transactional
     public long checkin(long routeId, String username, String note) {
         if (note != null && note.length() > 300) throw bad("心得最多300字");
         long userId = userId(username);
         Map<String, Object> route = publishedRoute(routeId);
         LocalDateTime now = LocalDateTime.now();
-        Timestamp from = (Timestamp) route.get("available_from");
-        Timestamp until = (Timestamp) route.get("available_until");
-        if ((from != null && now.isBefore(from.toLocalDateTime()))
-                || (until != null && !now.isBefore(until.toLocalDateTime())))
+        LocalDateTime from = databaseTime(route.get("available_from"));
+        LocalDateTime until = databaseTime(route.get("available_until"));
+        if ((from != null && now.isBefore(from))
+                || (until != null && !now.isBefore(until)))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "路线当前不可打卡");
+        refundIfExpired(route, now);
+        long publisher = number(route.get("publisher_id"));
+        LocalDateTime bountyDeadline = databaseTime(route.get("reward_deadline"));
+        if (publisher != userId && ("OFFICIAL_EVENT".equals(route.get("route_kind"))
+                || (bountyDeadline != null && now.isBefore(bountyDeadline) && value(route,"reward_escrow_points") > 0)))
+            jdbc.queryForObject("SELECT user_id FROM app_user WHERE user_id=? FOR UPDATE",Long.class,userId);
         long checkinId;
         try {
-            checkinId = insert("INSERT INTO route_checkin(user_id,route_id,note) VALUES(?,?,?)",
-                userId, routeId, note);
+            checkinId = insert("INSERT INTO route_checkin(user_id,route_id,note,point_ids_snapshot) VALUES(?,?,?,(SELECT JSON_ARRAYAGG(point_id) FROM route_point WHERE route_id=?))",
+                userId, routeId, note, routeId);
         } catch (DuplicateKeyException ex) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "这条路线已经打卡");
         }
-        long publisher = number(route.get("publisher_id"));
-        if (publisher != userId) {
-            jdbc.queryForObject("SELECT user_id FROM app_user WHERE user_id=? FOR UPDATE", Long.class, publisher);
-            award(publisher, "PUBLISH_CHECKIN", "CHECKIN_RULE:" + checkinId, null, null, checkinId);
-            int bonus = ((Number) route.get("checkin_bonus_points")).intValue();
-            if (bonus > 0 && balance(publisher) >= bonus) {
-                ledger(publisher, -bonus, "BONUS_DEBIT", "BONUS_OUT:" + checkinId,
-                    null, null, null, checkinId, null, null);
-                ledger(userId, bonus, "BONUS_CREDIT", "BONUS_IN:" + checkinId,
-                    null, null, null, checkinId, null, null);
+        if ("OFFICIAL_EVENT".equals(route.get("route_kind")) && publisher != userId) {
+            int points = ((Number) route.get("checkin_bonus_points")).intValue();
+            if (points > 0) {
+                jdbc.queryForObject("SELECT user_id FROM app_user WHERE user_id=? FOR UPDATE", Long.class, userId);
+                ledger(userId, points, "BONUS_CREDIT", "OFFICIAL_CHECKIN:" + checkinId,
+                    null, null, null, checkinId, null, "官方活动平台奖励");
+            }
+        } else if ("NORMAL".equals(route.get("route_kind")) && publisher != userId) {
+            int points = ((Number) route.get("checkin_bonus_points")).intValue();
+            LocalDateTime deadline = databaseTime(route.get("reward_deadline"));
+            if (points > 0 && deadline != null && now.isBefore(deadline)
+                    && value(route, "reward_escrow_points") >= points) {
+                jdbc.queryForObject("SELECT user_id FROM app_user WHERE user_id=? FOR UPDATE", Long.class, userId);
+                int paid = jdbc.update("UPDATE `route` SET reward_escrow_points=reward_escrow_points-?,reward_claimed_slots=reward_claimed_slots+1 WHERE route_id=? AND reward_escrow_points>=?", points, routeId, points);
+                if (paid == 1) bountyLedger(userId, points, "BONUS_CREDIT", "BOUNTY_CHECKIN:" + checkinId, routeId, checkinId, "领取路线限量悬赏");
             }
         }
         return checkinId;
+    }
+
+    public long checkinReward(long id, String username) {
+        return jdbc.queryForObject("SELECT COALESCE(SUM(change_points),0) FROM point_ledger WHERE checkin_id=? AND user_id=? AND event_type='BONUS_CREDIT'",
+            Long.class, id, userId(username));
     }
 
     public List<Map<String, Object>> products() {
@@ -410,11 +675,12 @@ public class ProjectService {
     @Transactional
     public void closeRoute(long id, String username) {
         Map<String, Object> route = row(
-            "SELECT publisher_id,route_status FROM `route` WHERE route_id=? FOR UPDATE", id);
+            "SELECT * FROM `route` WHERE route_id=? FOR UPDATE", id);
         if (number(route.get("publisher_id")) != userId(username))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "只能关闭自己发布的路线");
         if (!"PUBLISHED".equals(route.get("route_status")))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "仅已发布路线可关闭");
+        refundBountyLocked(route, "CLOSED");
         jdbc.update("CALL sp_close_published_route(?,?)", id, userId(username));
     }
 
@@ -454,7 +720,7 @@ public class ProjectService {
         if (!"ON_SALE".equals(product.get("product_status"))) throw bad("商品已下架");
         long total = number(product.get("points_price")) * quantity;
         if (total > Integer.MAX_VALUE) throw bad("本次兑换积分超出允许范围");
-        if (number(product.get("stock_quantity")) < quantity || balance(userId) < total)
+        if (number(product.get("stock_quantity")) < quantity || lockedBalance(userId) < total)
             throw new ResponseStatusException(HttpStatus.CONFLICT, "库存或积分不足");
         jdbc.update("UPDATE reward_product SET stock_quantity=stock_quantity-? WHERE product_id=?",
             quantity, productId);
@@ -506,6 +772,10 @@ public class ProjectService {
             null, null, null, null, null, reason);
     }
 
+    public Map<String, Object> statistics(LocalDate from, LocalDate to) {
+        return new StatisticsService(jdbc).statistics(from, to);
+    }
+
     public List<Map<String, Object>> rankings(String kind) {
         return switch (kind) {
             case "routes" -> jdbc.queryForList("""
@@ -527,8 +797,8 @@ public class ProjectService {
             case "points" -> jdbc.queryForList("""
                 SELECT p.point_id AS pointId,p.point_name AS pointName,
                        COUNT(c.checkin_id) AS score
-                FROM map_point p LEFT JOIN route_point rp ON rp.point_id=p.point_id
-                LEFT JOIN route_checkin c ON c.route_id=rp.route_id
+                FROM map_point p LEFT JOIN route_checkin c
+                  ON JSON_CONTAINS(c.point_ids_snapshot,JSON_ARRAY(p.point_id))
                 WHERE p.point_status='ACTIVE'
                 GROUP BY p.point_id,p.point_name ORDER BY score DESC,p.point_id LIMIT 20
                 """);

@@ -9,7 +9,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
-@SpringBootTest
+@SpringBootTest(properties="app.rewards.scheduling-enabled=false")
 @Transactional
 class RedemptionIntegrationTests {
     @Autowired JdbcTemplate jdbc;

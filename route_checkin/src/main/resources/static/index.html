@@ -3,62 +3,73 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#102d2b">
+  <meta name="theme-color" content="#0f3d32">
   <title>城迹 · 城市路线打卡</title>
   <meta name="description" content="发现城市路线，记录沿途风景，用脚步兑换惊喜。">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="/styles.css">
-  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script defer src="/vendor/leaflet/leaflet.js"></script>
+  <script defer src="/maps.js"></script>
   <script defer src="/app.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">跳到主要内容</a>
   <div class="shell">
     <aside class="sidebar" aria-label="主导航">
       <a class="brand" href="/" aria-label="城迹首页">
-        <span class="brand-mark">城</span>
+        <span class="brand-mark" aria-hidden="true">城迹</span>
         <span><strong>城迹</strong><small>CITY TRAILS</small></span>
       </a>
-      <p class="side-label">探索空间</p>
+      <p class="side-label">你的京城漫游路书</p>
       <nav id="side-nav">
-        <button class="nav-item active" data-view="routes"><span class="nav-glyph">⌁</span>发现路线</button>
-        <button class="nav-item" data-view="map"><span class="nav-glyph">◎</span>地图点位</button>
-        <button class="nav-item" data-view="publish"><span class="nav-glyph">＋</span>发布路线</button>
-        <button class="nav-item" data-view="shop"><span class="nav-glyph">◇</span>积分商城</button>
-        <button class="nav-item" data-view="rankings"><span class="nav-glyph">▤</span>城市榜单</button>
-        <button class="nav-item" data-view="my"><span class="nav-glyph">◌</span>我的足迹</button>
-        <button class="nav-item admin-only hidden" data-view="admin"><span class="nav-glyph">⚙</span>管理中心</button>
+        <button class="nav-item active" data-view="routes"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19h5a4 4 0 0 0 0-8H9a4 4 0 0 1 0-8h10"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="3" r="2"/></svg>发现路线</button>
+        <button class="nav-item" data-view="map"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/></svg>地图点位</button>
+        <button class="nav-item" data-view="publish"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>发布路线</button>
+        <button class="nav-item" data-view="shop"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7h14l1 14H4L5 7Z"/><path d="M8 8V6a4 4 0 0 1 8 0v2"/></svg>积分商城</button>
+        <button class="nav-item" data-view="rankings"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21V11h5v10M9 21V4h6v17M15 21V8h5v13"/></svg>热门点位</button>
+        <button class="nav-item" data-view="my"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5c-3-2-6-2-10-1v15c4-1 7-1 10 1 3-2 6-2 10-1V4c-4-1-7-1-10 1Zm0 0v15"/></svg>我的足迹</button>
+        <button class="nav-item admin-only hidden" data-view="statistics"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3v17h17M8 15l4-5 4 2 5-7"/></svg>统计分析</button>
+        <button class="nav-item admin-only hidden" data-view="admin"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="m9 3-1 3-3 1-2 3 2 2-1 3 3 2 2 3h4l2-3 3-1 2-3-2-2 1-3-3-2-2-3H9Z"/></svg>管理中心</button>
       </nav>
       <div class="side-bottom">
-        <div class="side-note"><span class="note-star">✳</span><p>城市从不缺风景<br><strong>缺的是出发的你。</strong></p></div>
+        <div class="side-note"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19h5a4 4 0 0 0 0-8H9a4 4 0 0 1 0-8h10"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="3" r="2"/></svg><p>从一条街巷开始，<br>慢慢认识北京。</p></div>
         <p class="side-copy">城市路线打卡 · 课程项目</p>
       </div>
     </aside>
 
     <div class="main-column">
       <header class="topbar">
-        <div class="mobile-brand"><span class="brand-mark">城</span><strong>城迹</strong></div>
-        <span class="top-location"><span class="location-dot"></span> 城市探索正在进行</span>
+        <div class="mobile-brand"><span class="brand-mark" aria-hidden="true">城迹</span><strong>城迹</strong></div>
+        <span class="top-location"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/></svg><strong>北京</strong><span class="top-location-divider">/</span> 城市漫游 · 路线探索</span>
         <div class="top-actions">
-          <span id="balance-pill" class="balance-pill hidden">✦ <b>0</b> 积分</span>
+          <span id="balance-pill" class="balance-pill hidden"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m12 7 5 5-5 5-5-5 5-5Z"/></svg><b>0</b> 积分</span>
+          <button id="notifications-button" class="top-icon-button" type="button" aria-label="查看通知" title="通知"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg></button>
           <button id="account-button" class="account-button" type="button">登录 / 注册</button>
         </div>
       </header>
 
       <main id="main-content">
-        <section id="hero" class="hero">
-          <div class="hero-copy">
-            <span class="eyebrow">WALK INTO THE CITY</span>
-            <h1>把城市，<br><em>走成自己的故事。</em></h1>
-            <p>从熟悉的街角出发，遇见新的风景。挑一条路线，今天就去打卡。</p>
-            <button class="hero-button" type="button" data-view="map">看看沿途点位 <span>↗</span></button>
-          </div>
+        <section id="hero" class="hero" aria-label="京城漫游路书">
           <div class="hero-art" aria-hidden="true">
-            <div class="art-grid"></div>
-            <div class="art-loop loop-one"></div><div class="art-loop loop-two"></div>
-            <span class="art-pin pin-one">01</span><span class="art-pin pin-two">02</span><span class="art-pin pin-three">03</span>
-            <span class="art-caption">FIND YOUR WAY · 2026</span>
+            <svg class="hero-landscape" viewBox="0 0 1400 420" preserveAspectRatio="none">
+              <defs><pattern id="hero-map-grid" width="48" height="48" patternUnits="userSpaceOnUse" patternTransform="rotate(-18)"><path d="M48 0H0V48" fill="none" stroke="#c2ddbb" stroke-opacity=".12" stroke-width="1"/></pattern></defs>
+              <rect width="1400" height="420" fill="url(#hero-map-grid)"/>
+              <path class="hero-wave hero-wave-deep" d="M0 335C118 288 174 402 305 378c106-20 112-91 207-86 82 4 119 88 223 59 98-28 118-93 226-67 86 21 117 98 226 61 83-28 141-27 213-2v77H0Z"/>
+              <path class="hero-wave hero-wave-light" d="M0 363c96-8 111 39 217 25 99-13 105-47 175-34 85 16 87 63 188 48 92-14 114-58 194-48 97 13 121 54 220 38 70-12 112-37 183-21 92 20 140 48 223 26v23H0Z"/>
+              <path class="hero-wave hero-wave-red" d="M1040 420c79-33 100-54 186-37 67 13 99 15 174-21v58Z"/>
+            </svg>
           </div>
+          <div class="hero-copy">
+            <span class="eyebrow">CITY TRAILS&nbsp; · &nbsp;BEIJING</span>
+            <h1>把城市，<br><span>走成自己的故事。</span></h1>
+            <p>从熟悉的街角出发，遇见新的风景。<br>挑一条路线，今天就去打卡。</p>
+            <button class="hero-button" type="button" data-view="map">看看沿途点位 <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button>
+            <div class="hero-location"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/></svg><span>北京<span class="hero-location-dot">·</span>京城漫游路书</span></div>
+          </div>
+          <figure class="hero-photo" aria-label="北京秋日街巷：银杏、朱红院墙与远处白塔">
+            <img class="hero-photo-image" src="/vendor/leaflet/city-trails/beijing-hero-ginkgo.jpg" alt="北京秋日街巷，银杏树映着朱红院墙，远处可见白塔" width="1440" height="960" fetchpriority="high">
+          </figure>
         </section>
         <section id="view-root" class="view-root" aria-live="polite"></section>
       </main>
@@ -70,24 +81,30 @@
     <button data-view="map">地图</button>
     <button data-view="publish">发布</button>
     <button data-view="shop">商城</button>
-    <button data-view="rankings">榜单</button>
+    <button data-view="rankings">热门点位</button>
     <button data-view="my">我的</button>
+    <button class="admin-only hidden" data-view="statistics">统计</button>
     <button class="admin-only hidden" data-view="admin">管理</button>
   </nav>
 
   <dialog id="auth-dialog" class="modal auth-modal">
     <button class="modal-close" data-close="auth-dialog" aria-label="关闭">×</button>
-    <span class="eyebrow">WELCOME BACK</span>
     <h2 id="auth-heading">登录城迹</h2>
     <p class="modal-intro">登录后可发布路线、收藏和打卡。</p>
     <div class="auth-switch"><button id="login-tab" class="selected" type="button">登录</button><button id="register-tab" type="button">注册</button></div>
     <form id="auth-form">
-      <label>用户名<input name="username" autocomplete="username" required minlength="3"></label>
-      <label id="nickname-field" class="hidden">昵称<input name="nickname" autocomplete="nickname"></label>
-      <label>密码<input name="password" type="password" autocomplete="current-password" required minlength="8"></label>
+      <label>用户名<input name="username" autocomplete="username" required minlength="3" maxlength="50" pattern="[A-Za-z0-9_]{3,50}" aria-describedby="username-help"><small id="username-help" class="help">3～50位字母、数字或下划线</small></label>
+      <label id="nickname-field" class="hidden">昵称<input name="nickname" autocomplete="nickname" maxlength="50"></label>
+      <label>密码<input id="auth-password" name="password" type="password" autocomplete="current-password" required maxlength="72"></label><button type="button" class="text-button password-toggle" data-action="toggle-password" aria-pressed="false">显示密码</button><label id="confirm-password-field" class="hidden">确认密码<input name="confirmPassword" type="password" autocomplete="new-password" maxlength="72" disabled></label>
       <button class="primary-button full" id="auth-submit" type="submit">登录</button>
     </form>
-    <p class="fine-print">新账号需管理员审核后才能登录。账号信息仅保留在当前页面内存中。</p>
+    <p class="fine-print">新账号需管理员审核后才能登录。刷新页面会自动恢复登录；退出登录或会话过期后需重新登录。网页不会保存你的密码。</p>
+  </dialog>
+
+  <dialog id="checkin-dialog" class="modal">
+    <button class="modal-close" data-close="checkin-dialog" aria-label="关闭">×</button>
+    <h2>完成打卡</h2><p class="help">每人每条路线只能打卡一次。普通路线可领取仍有名额且未到期的悬赏，官方活动按设定发放积分。</p>
+    <form id="checkin-form"><label>打卡心得（可选，最多300字）<textarea name="note" maxlength="300" placeholder="记录沿途的收获…"></textarea></label><button class="primary-button full" type="submit">确认打卡</button></form>
   </dialog>
 
   <dialog id="detail-dialog" class="modal detail-modal">

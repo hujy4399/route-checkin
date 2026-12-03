@@ -1,6 +1,7 @@
 package com.example.route_checkin;
 
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -9,6 +10,8 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -28,7 +31,25 @@ public class ApiController {
     public record RouteRequest(String title, String description, String coverUrl, String routeKind,
                                Integer recommendedMinutes, LocalDateTime availableFrom,
                                LocalDateTime availableUntil, Integer checkinBonusPoints,
-                               List<Long> pointIds, List<Long> keywordIds) {}
+                               List<Long> pointIds, List<Long> keywordIds,
+                               List<PointContent> pointContents, Long expectedVersion,
+                               Integer rewardTotalSlots, LocalDateTime rewardDeadline) {
+        public RouteRequest(String title, String description, String coverUrl, String routeKind,
+                            Integer recommendedMinutes, LocalDateTime availableFrom,
+                            LocalDateTime availableUntil, Integer checkinBonusPoints,
+                            List<Long> pointIds, List<Long> keywordIds) {
+            this(title, description, coverUrl, routeKind, recommendedMinutes, availableFrom,
+                availableUntil, checkinBonusPoints, pointIds, keywordIds, null, null, null, null);
+        }
+        public RouteRequest(String title, String description, String coverUrl, String routeKind,
+                            Integer recommendedMinutes, LocalDateTime availableFrom,
+                            LocalDateTime availableUntil, Integer checkinBonusPoints,
+                            List<Long> pointIds, List<Long> keywordIds, List<PointContent> pointContents, Long expectedVersion) {
+            this(title, description, coverUrl, routeKind, recommendedMinutes, availableFrom,
+                availableUntil, checkinBonusPoints, pointIds, keywordIds, pointContents, expectedVersion, null, null);
+        }
+    }
+    public record PointContent(Long pointId, String description, String imageUrl) {}
     public record MapPointRequest(String name, Double longitude, Double latitude, String address) {}
     public record ProductRequest(String name, String description, Integer pointsPrice, Integer stock) {}
     public record QuantityRequest(Integer quantity) {}
@@ -48,9 +69,32 @@ public class ApiController {
         return service.me(auth.getName());
     }
 
+    @GetMapping("/my/interactions")
+    public Map<String, Object> myInteractions(Authentication auth) {
+        return service.myInteractions(auth.getName());
+    }
+
     @GetMapping("/my/routes")
     public List<Map<String, Object>> myRoutes(Authentication auth) {
         return service.myRoutes(auth.getName());
+    }
+
+    @GetMapping("/my/routes/{id}")
+    public Map<String, Object> ownRoute(Authentication auth, @PathVariable long id) {
+        return service.ownRouteDetail(id, auth.getName());
+    }
+
+    @PutMapping("/routes/{id}")
+    public Map<String, Object> updateRoute(Authentication auth, @PathVariable long id,
+                                         @RequestBody RouteRequest request) {
+        service.updateRoute(id, auth.getName(), request);
+        return Map.of("routeId", id, "status", "PENDING");
+    }
+
+    @GetMapping("/admin/statistics")
+    public Map<String, Object> statistics(@RequestParam(required = false) LocalDate from,
+                                          @RequestParam(required = false) LocalDate to) {
+        return service.statistics(from, to);
     }
 
     @GetMapping("/my/redemptions")
@@ -66,9 +110,34 @@ public class ApiController {
         return service.listRoutes(keyword, q, page, size);
     }
 
+    @GetMapping("/route-page")
+    public Map<String, Object> routePage(@RequestParam(required = false) String keyword,
+                                          @RequestParam(required = false) String q,
+                                          @RequestParam(defaultValue = "0") int page,
+                                          @RequestParam(defaultValue = "9") int size,
+                                          @RequestParam(defaultValue = "newest") String sort) {
+        return service.routePage(keyword, q, page, size, sort);
+    }
+
     @GetMapping("/routes/{id}")
     public Map<String, Object> route(@PathVariable long id) {
         return service.routeDetail(id);
+    }
+
+    @GetMapping("/routes/{id}/interaction")
+    public Map<String, Object> interaction(Authentication auth, @PathVariable long id) {
+        return service.interaction(id, auth.getName());
+    }
+
+    @GetMapping("/admin/routes/{id}")
+    public Map<String, Object> reviewDetail(@PathVariable long id) {
+        return service.reviewDetail(id);
+    }
+
+    @PostMapping("/keywords")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> addTag(@RequestBody KeywordRequest request) {
+        return Map.of("keywordId", service.ensureKeyword(request.name()));
     }
 
     @PostMapping("/routes")
@@ -96,6 +165,24 @@ public class ApiController {
     @GetMapping("/keywords")
     public List<Map<String, Object>> keywords() {
         return service.keywords();
+    }
+
+    public record ActiveRequest(Boolean active) {}
+
+    @GetMapping("/admin/keywords")
+    public List<Map<String, Object>> adminKeywords() { return service.adminKeywords(); }
+
+    @GetMapping("/admin/map-points")
+    public List<Map<String, Object>> adminMapPoints() { return service.adminMapPoints(); }
+
+    @PatchMapping("/admin/keywords/{id}/status")
+    public void keywordStatus(@PathVariable long id, @RequestBody ActiveRequest request) {
+        service.setKeywordActive(id, request.active());
+    }
+
+    @PatchMapping("/admin/map-points/{id}/status")
+    public void mapPointStatus(@PathVariable long id, @RequestBody ActiveRequest request) {
+        service.setMapPointActive(id, request.active());
     }
 
     @PostMapping("/admin/keywords")
@@ -128,7 +215,8 @@ public class ApiController {
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> checkin(Authentication auth, @PathVariable long id,
                                         @RequestBody(required = false) NoteRequest request) {
-        return Map.of("checkinId", service.checkin(id, auth.getName(), request == null ? null : request.note()));
+        long checkinId = service.checkin(id, auth.getName(), request == null ? null : request.note());
+        return Map.of("checkinId", checkinId, "pointsAwarded", service.checkinReward(checkinId, auth.getName()));
     }
 
     @GetMapping("/products")
@@ -197,8 +285,9 @@ public class ApiController {
 
     @PostMapping("/admin/routes/{id}/review")
     public void reviewRoute(Authentication auth, @PathVariable long id,
-                            @RequestParam(defaultValue = "true") boolean approve) {
-        service.reviewRoute(id, auth.getName(), approve);
+                            @RequestParam(defaultValue = "true") boolean approve,
+                            @RequestParam(required = false) Long version) {
+        service.reviewRoute(id, auth.getName(), approve, version);
     }
 
     @PostMapping("/admin/products")
