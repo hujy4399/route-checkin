@@ -3,14 +3,65 @@
 
   const root = document.querySelector('#view-root');
   const hero = document.querySelector('#hero');
+  const navTrigger = document.querySelector('#nav-trigger');
+  const sidebar = document.querySelector('#sidebar');
   const authDialog = document.querySelector('#auth-dialog');
   const detailDialog = document.querySelector('#detail-dialog');
   const state = { view: 'routes', me: null, routes: [], products: [], points: [], keywords: [], selectedPoints: [], selectedKeywords: [], page: 0, size: 9, sort: 'newest', totalPages: 0, totalRoutes: 0, query: '', keyword: '', authMode: 'login', map: null, mapMarker: null };
-  let routeRequest = 0;
+  let routeRequest = 0, routeObserver = null, routeLoading = false;
   let toastTimer, publishRouteMap, detailMap, detailRouteMap, stopSearch;
   let draftCoverUrl = '', draftPreview = '', activeDetailId = null, reviewMode = false;
   let pointContents = {}, editingRoute = null, pendingUploads = 0, statsData = null, statsFrom = '', statsTo = '', statsMetric = 'checkins';
   let reviewVersions = {}, pointMapTimer;
+  const slideNames = ['天坛 · 星光下的北京', '金秋 · 抬头遇见好风景', '北京 · 城市天际线'];
+  const slideTrack = hero.querySelector('.hero-slide-track');
+  const slideDots = [...hero.querySelectorAll('[data-slide-to]')];
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let slideIndex = 0, slideTimer;
+  function showSlide(index) {
+    slideIndex = (index + slideNames.length) % slideNames.length;
+    slideTrack.style.transform = `translate3d(-${slideIndex * 100}%,0,0)`;
+    hero.querySelector('#hero-slide-index').textContent = `${String(slideIndex + 1).padStart(2, '0')} / 03`;
+    hero.querySelector('#hero-slide-name').textContent = slideNames[slideIndex];
+    slideDots.forEach((dot, i) => dot.setAttribute('aria-current', i === slideIndex ? 'true' : 'false'));
+  }
+  function stopSlideshow() { clearInterval(slideTimer); slideTimer = null; }
+  function startSlideshow() {
+    stopSlideshow();
+    if (state.view === 'routes' && !reducedMotion.matches && !document.hidden) {
+      slideTimer = setInterval(() => showSlide(slideIndex + 1), 6000);
+    }
+  }
+  function setNavOpen(open) {
+    document.body.classList.toggle('nav-open', open);
+    navTrigger.setAttribute('aria-expanded', String(open));
+    navTrigger.setAttribute('aria-label', open ? '收起导航栏' : '展开导航栏');
+  }
+  function syncHeroScrollState() {
+    document.body.classList.toggle('past-hero', state.view === 'routes' && window.scrollY >= hero.offsetHeight - 90);
+  }
+  window.addEventListener('scroll', syncHeroScrollState, { passive: true });
+  navTrigger.addEventListener('mouseenter', () => setNavOpen(true));
+  navTrigger.addEventListener('mouseleave', event => { if (!sidebar.contains(event.relatedTarget)) setNavOpen(false); });
+  sidebar.addEventListener('mouseenter', () => setNavOpen(true));
+  sidebar.addEventListener('mouseleave', event => { if (!navTrigger.contains(event.relatedTarget)) setNavOpen(false); });
+  navTrigger.addEventListener('focus', () => { if (navTrigger.matches(':focus-visible')) setNavOpen(true); });
+  navTrigger.addEventListener('blur', event => { if (!sidebar.contains(event.relatedTarget)) setNavOpen(false); });
+  navTrigger.addEventListener('click', event => {
+    if (event.detail === 0 || window.matchMedia('(hover: none)').matches) setNavOpen(!document.body.classList.contains('nav-open'));
+  });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') setNavOpen(false); });
+  document.addEventListener('visibilitychange', () => document.hidden ? stopSlideshow() : startSlideshow());
+  hero.addEventListener('mouseenter', stopSlideshow);
+  hero.addEventListener('mouseleave', startSlideshow);
+  hero.addEventListener('focusin', stopSlideshow);
+  hero.addEventListener('focusout', event => { if (!hero.contains(event.relatedTarget)) startSlideshow(); });
+  hero.querySelectorAll('[data-slide-step]').forEach(button => button.addEventListener('click', () => {
+    showSlide(slideIndex + Number(button.dataset.slideStep)); startSlideshow();
+  }));
+  slideDots.forEach(button => button.addEventListener('click', () => {
+    showSlide(Number(button.dataset.slideTo)); startSlideshow();
+  }));
   const selectedMapPoints = () => state.selectedPoints.map(id => {
     const p = state.points.find(p => Number(p.pointId) === id);
     return p ? { ...p, pointDescription: pointContents[id]?.description || '', imageUrl: pointContents[id]?.imageUrl || '' } : null;
@@ -27,7 +78,7 @@
     clearTimeout(pointMapTimer);
     stopSearch?.(); stopSearch = null;
     publishRouteMap?.destroy(); publishRouteMap = null;
-    if (state.map) state.map.remove();
+    if (state.map) state.map.destroy();
     state.map = null; state.mapMarker = null;
   }
   authDialog.addEventListener('close', () => {
@@ -38,7 +89,7 @@
   });
   detailDialog.addEventListener('close' , () => {
     detailRouteMap?.destroy(); detailRouteMap = null;
-    detailMap?.remove(); detailMap = null; activeDetailId = null;
+    detailMap?.destroy(); detailMap = null; activeDetailId = null;
   });
 
   const h = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -169,8 +220,13 @@
 
   async function navigate(view) {
     if (['admin', 'statistics'].includes(view) && !state.me?.roles?.includes('ADMIN')) return;
+    routeObserver?.disconnect(); routeObserver = null; ++routeRequest;
     clearMap();
     state.view = view;
+    setNavOpen(false);
+    document.body.classList.toggle('home-view', view === 'routes');
+    syncHeroScrollState();
+    if (view === 'routes') startSlideshow(); else stopSlideshow();
     try { sessionStorage.setItem('city-current-view', view); } catch (_) {}
     document.querySelectorAll('[data-view]').forEach(el => el.classList.toggle('active', el.dataset.view === view));
     hero.classList.toggle('hidden', view !== 'routes');
@@ -192,46 +248,119 @@
   }
 
   function routeConceptCover() {
-    return `<img class="route-concept-image" src="/vendor/leaflet/city-trails/route-concept.png" alt="北京城市漫游路线概念插画" loading="lazy">`;
+    return `<img class="route-concept-image" src="/vendor/leaflet/city-trails/route-concept.png" alt="" loading="lazy">`;
+  }
+
+  function coverShape(url) {
+    const source = safeImage(url);
+    if (!source) return Promise.resolve({ format: 'landscape', ratio: 1.45 });
+    return new Promise(resolve => {
+      const image = new Image();
+      let settled = false;
+      const finish = ratio => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        const value = Math.max(0.62, Math.min(2.3, ratio || 1.45));
+        resolve({ format: value >= 1.7 ? 'wide' : value >= 1.2 ? 'landscape' : value >= 0.8 ? 'square' : 'portrait', ratio: value });
+      };
+      const timeout = setTimeout(() => finish(1.45), 1200);
+      image.onload = () => finish(image.naturalWidth / image.naturalHeight);
+      image.onerror = () => finish(1.45);
+      image.src = source;
+    });
   }
 
   function routeCard(r) {
-    const official = r.routeKind === 'OFFICIAL_EVENT';
-    const keywords = Array.isArray(r.keywords) ? r.keywords.slice(0, 3) : [];
     const cover = safeImage(r.coverUrl)
-      ? `<img src="${h(safeImage(r.coverUrl))}" alt="${h(r.title)}" loading="lazy">`
+      ? `<img src="${h(safeImage(r.coverUrl))}" alt="" loading="lazy">`
       : routeConceptCover();
-    return `<article class="route-card"><div class="route-cover">${cover}${official ? `<span class="route-cover-badge">${icon('star')}官方活动</span>` : ''}</div><div class="route-body"><div class="route-card-heading"><span class="route-number-label">路线 ${String(Number(r.routeId)).padStart(3, '0')}</span></div><h3>${h(r.title)}</h3><p>${h(r.description || `由 ${r.publisherNickname} 分享的城市探索路线`)}</p>${keywords.length ? `<div class="route-tags" aria-label="路线标签">${keywords.map(k => `<span>${h(k)}</span>`).join('')}</div>` : ''}<div class="route-meta"><span>${icon('clock')}${num(r.recommendedMinutes)} 分钟</span><span>${icon('heart')}${num(r.favoriteCount)} 收藏</span><span>${icon('check')}${num(r.checkinCount)} 打卡</span></div>${r.routeKind === 'NORMAL' && Number(r.rewardTotalSlots) > 0 ? `<p class="help bounty-summary">${icon('coin')}${h(bountyDescription(r))}</p>` : ''}<div class="route-footer"><small>${h(date(r.publishedAt))} 发布</small><button type="button" class="text-button route-detail-button" data-action="detail" data-id="${Number(r.routeId)}">查看路线 ${icon('arrow')}</button></div></div></article>`;
+    const shape = r.coverShape || { format: 'landscape', ratio: 1.45 };
+    const coverWidth = Math.max(225, Math.min(650, Math.round(shape.ratio * 308)));
+    const preview = /^\/api\/routes\/\d+\/preview-map\?v=\d+$/.test(r.previewUrl || '')
+      ? `<img class="route-silhouette-image" src="${h(r.previewUrl)}" alt="" loading="lazy">` : '';
+    return `<button type="button" class="route-card" style="--cover-width:${coverWidth}px;--cover-grow:${shape.ratio.toFixed(3)}" data-action="detail" data-id="${Number(r.routeId)}" aria-label="查看${h(r.title)}路线详情"><span class="route-cover">${cover}${preview ? `<span class="route-silhouette" aria-hidden="true">${preview}</span>` : ''}</span><span class="route-body"><span class="route-caption"><span class="route-title" title="${h(r.title)}">${h(r.title)}</span><small class="route-author">${h(r.publisherNickname || '匿名用户')}</small></span><span class="route-meta"><span aria-label="${num(r.likeCount)} 人点赞">${icon('heart')}${num(r.likeCount)}</span><span aria-label="${num(r.favoriteCount)} 人收藏">${icon('star')}${num(r.favoriteCount)}</span><span aria-label="${num(r.checkinCount)} 人打卡">${icon('check')}${num(r.checkinCount)}</span></span></span></button>`;
+  }
+
+  function routePageParams(page) {
+    const params = new URLSearchParams({ page: String(page), size: String(state.size), sort: state.sort });
+    if (state.query) params.set('q', state.query);
+    if (state.keyword) params.set('keyword', state.keyword);
+    return params;
+  }
+
+  async function loadMoreRoutes(request = routeRequest) {
+    if (routeLoading || request !== routeRequest || state.view !== 'routes' || state.page + 1 >= state.totalPages) return;
+    const status = document.querySelector('#route-load-status');
+    const list = document.querySelector('#route-list');
+    if (!status || !list) return;
+    routeLoading = true;
+    status.textContent = '正在加载更多路线…';
+    status.disabled = true;
+    try {
+      const result = await api(`/route-page?${routePageParams(state.page + 1)}`, { auth: false });
+      if (request !== routeRequest || state.view !== 'routes') return;
+      const routes = await Promise.all(result.content.map(async route => ({
+        ...route, coverShape: await coverShape(route.coverUrl)
+      })));
+      if (request !== routeRequest || state.view !== 'routes') return;
+      const seen = new Set(state.routes.map(route => Number(route.routeId)));
+      const added = routes.filter(route => !seen.has(Number(route.routeId)));
+      list.insertAdjacentHTML('beforeend', added.map(routeCard).join(''));
+      state.routes.push(...added);
+      state.page = result.page;
+      state.totalPages = result.totalPages;
+      state.totalRoutes = result.totalElements;
+      status.textContent = state.page + 1 < state.totalPages
+        ? `已加载 ${state.routes.length} / ${state.totalRoutes} 条 · 继续下滑加载更多`
+        : `已显示全部 ${state.routes.length} 条路线`;
+      status.disabled = state.page + 1 >= state.totalPages;
+      if (!status.disabled && status.getBoundingClientRect().top < innerHeight + 500) {
+        requestAnimationFrame(() => loadMoreRoutes(request));
+      }
+    } catch (error) {
+      if (request === routeRequest) {
+        status.textContent = '加载失败，点击重试';
+        status.disabled = false;
+      }
+    } finally {
+      if (request === routeRequest) routeLoading = false;
+    }
   }
 
   async function renderRoutes() {
     const request = ++routeRequest;
-    const params = new URLSearchParams({ page: String(state.page), size: String(state.size), sort: state.sort });
-    if (state.query) params.set('q', state.query);
-    if (state.keyword) params.set('keyword', state.keyword);
-    const [result, keywords] = await Promise.all([api(`/route-page?${params}`, { auth: false }), api('/keywords', { auth: false })]);
+    routeObserver?.disconnect(); routeObserver = null; routeLoading = true;
+    state.page = 0;
+    const [result, keywords] = await Promise.all([api(`/route-page?${routePageParams(0)}`, { auth: false }), api('/keywords', { auth: false })]);
     if (state.view !== 'routes' || request !== routeRequest) return;
-    const routes = await Promise.all(result.content.map(async route => {
-      if (Array.isArray(route.keywords)) return route;
-      try {
-        const detail = await api(`/routes/${Number(route.routeId)}`, { auth: false });
-        return { ...route, keywords: detail.keywords || [] };
-      } catch (_) { return { ...route, keywords: [] }; }
-    }));
+    const routes = await Promise.all(result.content.map(async route => ({
+      ...route, coverShape: await coverShape(route.coverUrl)
+    })));
     if (state.view !== 'routes' || request !== routeRequest) return;
     state.page = result.page; state.totalPages = result.totalPages; state.totalRoutes = result.totalElements;
     state.routes = routes;
     state.keywords = keywords;
-    root.innerHTML = heading('EXPLORE ROUTES', '发现值得走的路线', '收藏一份路书，把下一次出发交给自己。', `共 ${num(state.totalRoutes)} 条路线 · ${state.totalPages ? state.page + 1 : 0}/${state.totalPages} 页`) +
+    const heroSearchInput = hero.querySelector('input[name="q"]');
+    if (document.activeElement !== heroSearchInput) heroSearchInput.value = state.query;
+    root.innerHTML = heading('EXPLORE ROUTES', '推荐路线', '', `共 ${num(state.totalRoutes)} 条路线`) +
       `<form id="search-form" class="filter-bar"><label class="filter-field filter-query"><span>${icon('search')}搜索路线</span><input name="q" aria-label="搜索路线" placeholder="路线名称或介绍" value="${h(state.query)}"></label><label class="filter-field"><span>路线主题</span><select name="keyword" aria-label="按标签筛选"><option value="">全部标签</option>${keywords.map(k => `<option value="${h(k.keywordName)}" ${k.keywordName === state.keyword ? 'selected' : ''}>${h(k.keywordName)}</option>`).join('')}</select></label><label class="filter-field"><span>排列方式</span><select name="sort" aria-label="路线排序">${[['newest','最新发布'],['favorites','收藏最多'],['checkins','打卡最多'],['duration','时长最短']].map(([value,label]) => `<option value="${value}" ${state.sort === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label><button class="primary-button">搜索路线</button></form>` +
-      (routes.length ? `<div class="card-grid route-library ${routes.length === 1 ? 'single-route' : routes.length === 2 ? 'two-routes' : ''}">${routes.map(routeCard).join('')}</div>` : empty('还没有符合条件的路线', '换个标签试试，或发布第一条路线。')) +
-      `<div class="pager"><button type="button" data-action="first-page" ${!state.totalPages || state.page === 0 ? 'disabled' : ''}>首页</button><button type="button" data-action="prev-page" ${!state.totalPages || state.page === 0 ? 'disabled' : ''}>← 上一页</button><span class="page-summary">共 ${num(state.totalRoutes)} 条 · 第 ${state.totalPages ? state.page + 1 : 0}/${state.totalPages} 页</span><button type="button" data-action="next-page" ${state.page + 1 >= state.totalPages ? 'disabled' : ''}>下一页 →</button><button type="button" data-action="last-page" ${state.page + 1 >= state.totalPages ? 'disabled' : ''}>末页</button></div><form id="page-jump" class="page-jump"><label>跳到第 <input name="page" type="number" min="1" max="${state.totalPages || 1}" step="1" value="${state.page + 1}" aria-label="跳转页码" ${!state.totalPages ? 'disabled' : ''}> 页</label><button class="subtle-button" type="submit" ${!state.totalPages ? 'disabled' : ''}>跳转</button><label>每页<select id="route-size" aria-label="每页条数">${[9,18,36].map(n => `<option value="${n}" ${state.size === n ? 'selected' : ''}>${n} 条</option>`).join('')}</select></label></form>`;
+      (routes.length ? `<div id="route-list" class="card-grid route-library ${routes.length === 1 ? 'single-route' : routes.length === 2 ? 'two-routes' : ''}">${routes.map(routeCard).join('')}</div>` : empty('还没有符合条件的路线', '换个标签试试，或发布第一条路线。')) +
+      (routes.length ? `<button id="route-load-status" class="route-load-status" type="button" data-action="load-more-routes" ${state.page + 1 >= state.totalPages ? 'disabled' : ''}>${state.page + 1 < state.totalPages ? `已加载 ${routes.length} / ${state.totalRoutes} 条 · 继续下滑加载更多` : `已显示全部 ${routes.length} 条路线`}</button>` : '');
+    routeLoading = false;
+    const status = document.querySelector('#route-load-status');
+    if (status && state.page + 1 < state.totalPages && 'IntersectionObserver' in window) {
+      routeObserver = new IntersectionObserver(entries => {
+        if (entries[0]?.isIntersecting) loadMoreRoutes(request);
+      }, { rootMargin: '500px 0px' });
+      routeObserver.observe(status);
+    }
   }
 
   async function showDetail(id, admin = false) {
     const r = await api(admin ? `/admin/routes/${id}` : `/routes/${id}`, { auth: admin });
     const interaction = !admin && state.me ? await api(`/routes/${id}/interaction`) : {};
-    detailRouteMap?.destroy(); detailMap?.remove();
+    detailRouteMap?.destroy(); detailMap?.destroy();
     detailMap = null; detailRouteMap = null; activeDetailId = id; reviewMode = admin;
     const points = r.points || [];
     if (admin) reviewVersions[id] = r.version;
@@ -250,34 +379,45 @@
         <button type="button" class="primary-button ${interaction.checkedIn ? 'completed-stamp' : ''}" data-action="checkin" data-id="${id}" ${interaction.checkedIn ? 'disabled' : ''}>${interaction.checkedIn ? '✓ 已打卡' : '完成打卡'}</button>`}</div>
       </div>`;
     if (!detailDialog.open) detailDialog.showModal();
-    detailMap = CityMaps.create('detail-map');
+    const map = await CityMaps.create('detail-map');
+    if (!detailDialog.open || activeDetailId !== id) { map?.destroy(); return; }
+    detailMap = map;
     detailRouteMap = CityMaps.route(detailMap, () => document.querySelector('#detail-map-status'));
     detailRouteMap.update(points);
   }
 
-  function fillPoint(point) {
-    const form = document.querySelector('#point-form');
-    form.elements.longitude.value = Number(point.longitude).toFixed(6);
-    form.elements.latitude.value = Number(point.latitude).toFixed(6);
-    form.elements.name.value = point.pointName || '';
-    form.elements.address.value = point.addressText || '';
-    if (state.map) {
-      state.map.setView([Number(point.latitude), Number(point.longitude)], 15);
-      if (state.mapMarker) state.map.removeLayer(state.mapMarker);
-      state.mapMarker = L.marker([Number(point.latitude), Number(point.longitude)]).addTo(state.map);
-    }
+  function addSelectedPoi(p) {
+    if (!needLogin()) return;
+    const existing = state.points.find(x => x.provider === p.provider && x.poiId === p.poiId);
+    if (existing && state.selectedPoints.includes(existing.pointId)) return toast('同一条路线不能重复添加点位', true);
+    const point = existing || { ...p, pointId: state.points.length + 1 };
+    if (!existing) state.points.push(point);
+    state.selectedPoints.push(point.pointId);
+    selectedPointMarkup();
+    toast('点位已加入路线，可填写描述和图片');
+  }
+
+  async function showPoiRoutes(p) {
+    const box = document.querySelector('#poi-routes');
+    if (!box) return;
+    box.innerHTML = `<h3>${h(p.pointName)}</h3><p class="help">${h(p.addressText || '')}</p><p class="help">正在查找途经路线…</p>`;
+    try {
+      const routes = await api(`/pois/${encodeURIComponent(p.poiId)}/routes?provider=${encodeURIComponent(p.provider)}`, { auth: false });
+      if (!box.isConnected) return;
+      box.innerHTML = `<h3>${h(p.pointName)}</h3><p class="help">${h(p.addressText || '')}</p>` +
+        (routes.length ? routes.map(r => `<button type="button" class="search-result" data-action="detail" data-id="${Number(r.routeId)}"><strong>${h(r.title)}</strong><small>查看路线</small></button>`).join('') : '<p class="help">暂无经过此点位的已发布路线。</p>');
+    } catch (error) { if (box.isConnected) box.textContent = error.message; }
   }
 
   async function renderMap() {
     clearMap();
-    const points = await api('/map-points', { auth: false });
     if (state.view !== 'map') return;
-    state.points = points;
-    root.innerHTML = heading('MAP POINTS', '地图点位', '搜索地点或点击地图填写坐标，保存后可用于发布路线。', `${points.length} 个点位`) +
-      `<div class="map-layout"><div class="panel"><label>搜索城市或地点<input id="map-search" placeholder="例如：北京 奥林匹克公园" autocomplete="off"></label><div id="map-results" class="search-results"></div><button type="button" class="subtle-button" data-action="locate">使用当前位置</button><div id="map-canvas" class="map-canvas"></div><p class="help">地图默认显示北京，可搜索地点或使用当前位置。地图数据 © OpenStreetMap，地点搜索 Photon。</p></div><div class="map-sidebar"><div class="panel"><h3>添加地图点</h3><form id="point-form" class="form-grid"><label class="wide">点位名称（必填）<input name="name" maxlength="100" required></label><label class="wide">地址描述（可选）<input name="address" maxlength="255"></label><label>经度<input name="longitude" type="number" step="any" min="-180" max="180" required></label><label>纬度<input name="latitude" type="number" step="any" min="-90" max="90" required></label><button class="primary-button wide">保存点位</button></form></div><div class="panel"><h3>已有点位</h3><div class="point-scroll">${points.map(p => `<button class="search-result" type="button" data-action="map-focus" data-id="${Number(p.pointId)}"><strong>${h(p.pointName)}</strong><small>${h(p.addressText || '')}</small></button>`).join('') || '<p class="help">暂无点位</p>'}</div></div></div></div>`;
-    state.map = CityMaps.create('map-canvas', pos => fillPoint({ latitude: pos.lat, longitude: pos.lng }));
-    if (state.map) points.forEach(p => L.marker([Number(p.latitude), Number(p.longitude)]).addTo(state.map).bindPopup(h(p.pointName)).on('click', () => fillPoint(p)));
-    stopSearch = CityMaps.bindSearch('map-search', 'map-results', () => state.points, state.map, fillPoint);
+    root.innerHTML = heading('MAP POINTS', '发现沿途点位', '地图标记展示已发布路线用过的点位，点击可查看途经路线。') +
+      `<div class="map-layout"><div class="panel"><div class="poi-search"><label>搜索城市或地点<input id="map-search" placeholder="例如：北京 奥林匹克公园" autocomplete="off"></label><div id="map-results" class="search-results" role="listbox" aria-label="地点搜索结果"></div></div><button type="button" class="subtle-button" data-action="locate">使用当前位置</button><div id="map-canvas" class="map-canvas"></div><p class="help">移动或放大地图查看已有路线点位；需要找新地点时可主动搜索。地图 © 高德地图。</p></div><div class="map-sidebar"><div class="panel" id="poi-routes"><h3>途经路线</h3><p class="help">选择一个地图点位查看关联路线。</p></div></div></div>`;
+    const map = await CityMaps.create('map-canvas');
+    if (state.view !== 'map') { map?.destroy(); return; }
+    state.map = map;
+    stopSearch = CityMaps.bindPlaces('map-search', 'map-results', state.map, showPoiRoutes);
   }
 
   function selectedPointMarkup() {
@@ -309,9 +449,9 @@
   async function renderPublish(edit = null) {
     clearMap();
     if (state.me) await refreshMe();
-    const [points, keywords] = await Promise.all([api('/map-points', { auth: false }), api('/keywords', { auth: false })]);
+    const keywords = await api('/keywords', { auth: false });
     if (state.view !== 'publish') return;
-    state.points = points; state.keywords = keywords; state.selectedPoints = []; state.selectedKeywords = []; pointContents = {}; editingRoute = edit;
+    state.points = []; state.keywords = keywords; state.selectedPoints = []; state.selectedKeywords = []; pointContents = {}; editingRoute = edit;
     if (draftPreview) URL.revokeObjectURL(draftPreview);
     draftPreview = ''; draftCoverUrl = '';
     const official = state.me?.roles?.some(role => ['OFFICIAL','ADMIN'].includes(role));
@@ -330,34 +470,18 @@
       <div id="event-fields" class="wide form-grid hidden"><label>开始时间（官方活动必填）<input name="availableFrom" type="datetime-local"></label><label>结束时间（官方活动必填）<input name="availableUntil" type="datetime-local"></label></div>
       <div class="wide"><label>标签（可选，最多20个）</label><div class="chips" id="keyword-chips"></div><p class="help">标签由管理员统一维护，点击选择或取消。</p></div>
       <button class="primary-button wide" type="submit">${edit ? '保存修改并重新提交审核' : '提交路线审核 ↗'}</button></form></div>
-      <div class="panel"><h3>选择沿途点位</h3><label>实时搜索地点<input id="publish-search" autocomplete="off" placeholder="城市 + 地点名称，可搜索已有点位"></label><div id="publish-results" class="search-results"></div>
+      <div class="panel"><h3>选择沿途点位</h3><div class="poi-search"><label>搜索地点<input id="publish-search" autocomplete="off" placeholder="输入城市和地点名称"></label><div id="publish-results" class="search-results" role="listbox" aria-label="地点搜索结果"></div></div>
       <button class="subtle-button" type="button" data-action="locate">使用当前位置</button><div id="publish-map" class="map-canvas"></div><p id="publish-map-status" class="help">选择至少两个点位后预览路线。</p>
-      <div class="field-actions"><select id="point-select" aria-label="选择已有点位"><option value="">选择已有点位</option>${points.map(p => `<option value="${Number(p.pointId)}">${h(p.pointName)}</option>`).join('')}</select><button class="subtle-button" type="button" data-action="point-add">添加</button></div>
-      <div id="selected-points" class="selected-list"></div><details class="manual-point"><summary>新增点位 / 手动填写坐标</summary><form id="publish-point-form" class="form-grid"><label class="wide">点位名称<input name="name" required maxlength="100"></label><label>经度<input name="longitude" type="number" min="-180" max="180" step="any" required></label><label>纬度<input name="latitude" type="number" min="-90" max="90" step="any" required></label><label class="wide">地址（可选）<input name="address" maxlength="255"></label><button class="primary-button wide">保存并加入路线</button></form></details>
-      <p class="help">点击地图填写坐标；点位顺序决定起点和终点，可上移、下移或设为起点。</p></div></div>`;
+      <div id="selected-points" class="selected-list"></div>
+      <p class="help">可点击地图上的地点名称或已有路线点位标记，也可搜索地点。点位顺序决定起点和终点。</p></div></div>`;
     tagMarkup(); syncRewardFields();
-    state.map = CityMaps.create('publish-map', pos => {
-      const form = document.querySelector('#publish-point-form');
-      form.closest('details').open = true;
-      form.elements.longitude.value = pos.lng.toFixed(6); form.elements.latitude.value = pos.lat.toFixed(6);
-      if (state.mapMarker) state.map.removeLayer(state.mapMarker);
-      state.mapMarker = L.marker(pos).addTo(state.map);
-      form.elements.name.focus();
-    });
+    const map = await CityMaps.create('publish-map');
+    if (state.view !== 'publish') { map?.destroy(); return; }
+    state.map = map;
     publishRouteMap = CityMaps.route(state.map, () => document.querySelector('#publish-map-status'));
     selectedPointMarkup();
-    stopSearch = CityMaps.bindSearch('publish-search', 'publish-results', () => state.points, state.map, p => {
-      if (state.map) state.map.setView([Number(p.latitude), Number(p.longitude)], 15);
-      if (p.pointId) {
-        if (!state.selectedPoints.includes(Number(p.pointId))) state.selectedPoints.push(Number(p.pointId));
-        selectedPointMarkup(); toast('已加入路线');
-      } else {
-        const form = document.querySelector('#publish-point-form'); form.closest('details').open = true;
-        form.elements.name.value = p.pointName.slice(0, 100); form.elements.address.value = p.addressText.slice(0, 255);
-        form.elements.longitude.value = p.longitude; form.elements.latitude.value = p.latitude;
-        toast('地点已定位，确认名称后点击“保存并加入路线”');
-      }
-    });
+    stopSearch = CityMaps.bindPlaces('publish-search', 'publish-results', state.map, addSelectedPoi,
+      { selectableOnly: true, onError: message => toast(message, true) });
     if (edit) {
       const form = document.querySelector('#publish-form');
       for (const key of ['title', 'description', 'recommendedMinutes', 'checkinBonusPoints']) form.elements[key].value = edit[key] ?? '';
@@ -374,12 +498,10 @@
       draftCoverUrl = edit.coverUrl || '';
       if (/^https?:/.test(draftCoverUrl)) form.elements.coverUrl.value = draftCoverUrl;
       previewCover();
-      state.selectedPoints = edit.points.map(p => Number(p.pointId));
-      edit.points.forEach(p => {
-        if (!state.points.some(existing => Number(existing.pointId) === Number(p.pointId))) {
-          state.points.push(p); const option = new Option(`${p.pointName}（已停用，提交前请替换）`, p.pointId); document.querySelector('#point-select').add(option);
-        }
-        pointContents[p.pointId] = { description: p.pointDescription || '', imageUrl: p.imageUrl || '' };
+      state.selectedPoints = edit.points.map((p, i) => i + 1);
+      edit.points.forEach((p, i) => {
+        state.points.push({ ...p, pointId: i + 1 });
+        pointContents[i + 1] = { description: p.pointDescription || '', imageUrl: p.imageUrl || '' };
       });
       const previousLabels = edit.keywordIds || state.keywords.filter(k => edit.keywords.includes(k.keywordName)).map(k => Number(k.keywordId));
       state.selectedKeywords = previousLabels.filter(id => state.keywords.some(k => Number(k.keywordId) === Number(id)));
@@ -484,7 +606,7 @@
     if (state.view !== 'admin') return;
     reviewVersions = Object.fromEntries(pendingRoutes.map(r => [r.routeId, r.version]));
     root.innerHTML = heading('ADMIN WORKSPACE', '管理中心', '审核、积分和商城运营。') + `<div class="admin-stack"><div class="two-col"><div class="panel"><h3>待审核用户 · ${pendingUsers.length}</h3>${table(['账号 / ID', '昵称 / 状态', '注册时间', '操作'], pendingUsers.map(u => `<tr><td>${h(u.username)} / #${num(u.userId)}</td><td>${h(u.nickname)} · ${h(status(u.accountStatus))}</td><td>${h(date(u.registeredAt))}</td><td>${button('通过', 'user-approve', u.userId)}${button('拒绝', 'user-reject', u.userId)}</td></tr>`))}</div><div class="panel"><h3>待审核路线 · ${pendingRoutes.length}</h3>${table(['路线', '发布者 ID', '操作'], pendingRoutes.map(r => `<tr><td>${h(r.title)}</td><td>${h(r.publisherId)}</td><td>${button('查看完整信息', 'review-detail', r.routeId)}${button('通过', 'route-approve', r.routeId)}${button('拒绝', 'route-reject', r.routeId)}</td></tr>`))}</div></div><div class="admin-actions"><div class="panel"><h3>添加标签</h3><form id="keyword-form" class="inline-form"><label>标签<input name="name" required maxlength="50" placeholder="例如：自然风景"></label><button class="primary-button">添加</button></form></div><div class="panel"><h3>添加商品</h3><form id="product-form" class="form-grid"><label>名称<input name="name" required maxlength="120"></label><label>积分价格<input name="pointsPrice" type="number" min="1" required></label><label>库存<input name="stock" type="number" min="0" required></label><label>描述<input name="description"></label><button class="primary-button wide">上架商品</button></form></div></div><div class="panel"><h3>用户管理</h3>${table(['ID / 用户', '状态 / 角色 / 时间', '积分与角色'], users.map(u => `<tr><td>#${h(u.userId)} ${h(u.nickname)} <small>(${h(u.username)})</small></td><td>${h(status(u.accountStatus))}<br>${h(u.roleNames)}<br><small>注册 ${h(date(u.registeredAt))}<br>审核 ${h(date(u.reviewedAt))}</small></td><td>${button('发放积分', 'grant-points', u.userId)}${button('授予官方角色', 'grant-official', u.userId)}</td></tr>`))}</div><div class="panel"><h3>商品管理</h3>${table(['商品', '价格 / 库存', '操作'], products.map(p => `<tr><td>${h(p.productName)} <small>(${status(p.productStatus)})</small></td><td>${num(p.pointsPrice)} / ${num(p.stockQuantity)}</td><td>${button('补货', 'restock', p.productId)}${p.productStatus !== 'OFF_SALE' ? button('下架', 'off-sale', p.productId) : ''}</td></tr>`))}</div><div class="panel"><h3>兑换订单</h3>${table(['订单', '用户 / 商品', '状态', '操作'], orders.map(o => `<tr><td>#${h(o.redemptionId)}</td><td>${h(o.nickname)} · ${h(o.productName)} × ${num(o.quantity)}</td><td>${status(o.orderStatus)}</td><td>${o.orderStatus === 'PENDING_PICKUP' ? button('确认发放', 'fulfill', o.redemptionId) : ''}</td></tr>`))}</div><div class="panel"><h3>课程报告</h3><p class="panel-sub">导出路线、用户和点位排行榜 Word 报告。</p><button class="subtle-button" data-action="download-report">下载报告 .docx</button></div></div>`;
-    root.insertAdjacentHTML('beforeend', `<div class="panel catalog-manager"><h3>标签管理</h3><p class="help">停用后不再供新路线选择，已有路线和历史记录保留；可随时恢复。</p>${table(['标签', '状态', '引用路线数', '操作'], labels.map(k => `<tr><td>${h(k.keywordName)}</td><td>${Number(k.active) ? '启用' : '已停用'}</td><td>${num(k.routeCount)}</td><td>${button(Number(k.active) ? '停用' : '恢复', Number(k.active) ? 'label-disable' : 'label-enable', k.keywordId)}</td></tr>`))}</div><div class="panel catalog-manager"><h3>点位管理</h3><p class="help">停用后从地图和新路线可选列表移除，已有路线仍展示原点位。</p>${table(['点位 / 地址', '创建者', '状态', '引用路线数', '操作'], points.map(p => `<tr><td>${h(p.pointName)}<br><small>${h(p.addressText || '')}</small></td><td>${h(p.creatorNickname)}</td><td>${h(status(p.pointStatus))}</td><td>${num(p.routeCount)}</td><td>${button(p.pointStatus === 'ACTIVE' ? '停用' : '恢复', p.pointStatus === 'ACTIVE' ? 'point-disable' : 'point-enable', p.pointId)}</td></tr>`))}</div>`);
+    root.insertAdjacentHTML('beforeend', `<div class="panel catalog-manager"><h3>标签管理</h3><p class="help">停用后不再供新路线选择，已有路线和历史记录保留；可随时恢复。</p>${table(['标签', '状态', '引用路线数', '操作'], labels.map(k => `<tr><td>${h(k.keywordName)}</td><td>${Number(k.active) ? '启用' : '已停用'}</td><td>${num(k.routeCount)}</td><td>${button(Number(k.active) ? '停用' : '恢复', Number(k.active) ? 'label-disable' : 'label-enable', k.keywordId)}</td></tr>`))}</div><div class="panel catalog-manager"><h3>路线使用的点位</h3><p class="help">这里只列出路线实际用过的 POI；停用后从搜索结果中隐藏，历史路线仍保留。</p>${table(['点位', '状态', '引用路线数', '操作'], points.map(p => `<tr><td>${h(p.pointName)}<br><small>${h(p.provider)} · ${h(p.poiId)}</small></td><td>${h(status(p.pointStatus))}</td><td>${num(p.routeCount)}</td><td><button class="mini-button" type="button" data-action="${p.pointStatus === 'ACTIVE' ? 'point-disable' : 'point-enable'}" data-provider="${h(p.provider)}" data-poi-id="${h(p.poiId)}">${p.pointStatus === 'ACTIVE' ? '停用' : '恢复'}</button></td></tr>`))}</div>`);
 
   }
 
@@ -498,7 +620,7 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  async function act(action, id) {
+  async function act(action, id, trigger) {
     if (action === 'toggle-password') {
       const form = document.querySelector('#auth-form'), reveal = form.elements.password.type === 'password';
       form.elements.password.type = reveal ? 'text' : 'password'; form.elements.confirmPassword.type = reveal ? 'text' : 'password';
@@ -529,26 +651,23 @@
       document.querySelector(`[data-point-preview="${id}"]`)?.replaceChildren(); publishRouteMap?.update(selectedMapPoints()); return;
     }
     if (action === 'locate') { CityMaps.locate(state.map, message => toast(message, true)); return; }
-    if (action === 'map-focus') { fillPoint(state.points.find(p => Number(p.pointId) === id)); return; }
     if (action === 'review-detail') { await showDetail(id, true); return; }
     if (action === 'login') { authDialog.showModal(); return; }
-    if (['first-page','prev-page','next-page','last-page'].includes(action)) {
-      const next = action === 'first-page' ? 0 : action === 'last-page' ? state.totalPages - 1 : state.page + (action === 'next-page' ? 1 : -1);
-      state.page = Math.max(0, Math.min(next, state.totalPages - 1)); await renderRoutes(); return;
-    }
+    if (action === 'load-more-routes') { await loadMoreRoutes(); return; }
     if (action === 'detail') { await showDetail(id); return; }
-    if (action === 'point-add') {
-      const selected = Number(document.querySelector('#point-select')?.value);
-      if (!selected) return toast('请先选择一个地图点', true);
-      if (state.selectedPoints.includes(selected)) return toast('同一条路线不能重复添加点位', true);
-      state.selectedPoints.push(selected); selectedPointMarkup(); return;
-    }
-    if (['label-disable', 'label-enable', 'point-disable', 'point-enable'].includes(action)) {
+    if (['label-disable', 'label-enable'].includes(action)) {
       if (!needLogin()) return;
-      const active = action.endsWith('-enable'), isLabel = action.startsWith('label-');
-      if (!active && !confirm(`确定停用这个${isLabel ? '标签' : '点位'}吗？已有路线保留，新路线不可再选择。`)) return;
-      await api(`/admin/${isLabel ? 'keywords' : 'map-points'}/${id}/status`, { method: 'PATCH', body: { active } });
+      const active = action.endsWith('-enable');
+      if (!active && !confirm('确定停用这个标签吗？已有路线保留，新路线不可再选择。')) return;
+      await api(`/admin/keywords/${id}/status`, { method: 'PATCH', body: { active } });
       await renderAdmin(); toast(active ? '已恢复，可重新选择' : '已停用，历史路线保留'); return;
+    }
+    if (['point-disable', 'point-enable'].includes(action)) {
+      const active = action === 'point-enable';
+      if (!active && !confirm('确定停用这个点位吗？历史路线保留，新路线不可再选择。')) return;
+      await api(`/admin/map-points/${encodeURIComponent(trigger.dataset.provider)}/${encodeURIComponent(trigger.dataset.poiId)}/status`,
+        { method: 'PATCH', body: { active } });
+      await renderAdmin(); toast(active ? '点位已恢复' : '点位已停用'); return;
     }
     if (action.startsWith('point-')) {
       const index = state.selectedPoints.indexOf(id);
@@ -607,14 +726,15 @@
   }
 
   document.addEventListener('click', async event => {
+    if (!sidebar.contains(event.target) && !navTrigger.contains(event.target)) setNavOpen(false);
     const close = event.target.closest('[data-close]');
     if (close) { document.getElementById(close.dataset.close)?.close(); return; }
     const nav = event.target.closest('[data-view]');
-    if (nav) { await navigate(nav.dataset.view); return; }
+    if (nav) { setNavOpen(false); await navigate(nav.dataset.view); return; }
     const trigger = event.target.closest('[data-action]');
     if (trigger) {
       trigger.disabled = true;
-      try { await act(trigger.dataset.action, Number(trigger.dataset.id)); }
+      try { await act(trigger.dataset.action, Number(trigger.dataset.id), trigger); }
       catch (error) { showError(error); }
       finally { if (trigger.isConnected) trigger.disabled = false; }
     }
@@ -684,9 +804,9 @@
   });
 
   document.addEventListener('change', async event => {
-    if (event.target.id === 'route-size' || (event.target.name === 'sort' && event.target.closest('#search-form'))) {
+    if (event.target.name === 'sort' && event.target.closest('#search-form')) {
       const form = document.querySelector('#search-form'); state.query = form.elements.q.value.trim(); state.keyword = form.elements.keyword.value;
-      state.sort = form.elements.sort.value; if (event.target.id === 'route-size') state.size = Number(event.target.value);
+      state.sort = form.elements.sort.value;
       state.page = 0; try { await renderRoutes(); } catch (error) { showError(error); } return;
     }
     if (event.target.id === 'bounty-enabled') { syncRewardFields(); return; }
@@ -730,10 +850,16 @@
     event.preventDefault();
     const form = event.target;
     const submit = form.querySelector('[type="submit"],button:not([type])');
-    const restore = submit ? pendingButton(submit, '处理中…') : () => {}; formFeedback(form);
+    const restore = submit ? pendingButton(submit, '处理中…') : () => {};
+    if (form.id !== 'hero-search') formFeedback(form);
     try {
       const data = Object.fromEntries(new FormData(form));
-      if (form.id === 'checkin-form') {
+      if (form.id === 'hero-search') {
+        state.query = data.q.trim(); state.keyword = ''; state.page = 0;
+        await renderRoutes();
+        root.scrollIntoView({ behavior: reducedMotion.matches ? 'auto' : 'smooth', block: 'start' });
+      }
+      else if (form.id === 'checkin-form') {
         if (!needLogin()) return;
         const id = Number(form.dataset.routeId);
         const result = await api(`/routes/${id}/checkins`, { method: 'POST', body: { note: data.note.trim() } });
@@ -741,21 +867,8 @@
         toast(result.pointsAwarded > 0 ? `打卡成功，获得 ${num(result.pointsAwarded)} 积分` : '打卡成功，已记录足迹（本次未发放积分）');
       }
       else if (form.id === 'stats-filter') { statsFrom = data.from; statsTo = data.to; await renderStatistics(); }
-      else if (form.id === 'page-jump') { const page = Number(data.page); if (!Number.isInteger(page) || page < 1 || page > state.totalPages) return toast('请输入有效页码', true); state.page = page - 1; await renderRoutes(); }
       else if (form.id === 'search-form') { state.query = data.q.trim(); state.keyword = data.keyword; state.sort = data.sort; state.page = 0; await renderRoutes(); }
-      else if (form.id === 'point-form') {
-        if (!needLogin()) return;
-        await api('/map-points', { method: 'POST', body: { name: data.name.trim(), address: data.address.trim(), longitude: Number(data.longitude), latitude: Number(data.latitude) } });
-        await renderMap(); toast('地图点已添加');
-      } else if (form.id === 'publish-point-form') {
-        if (!needLogin()) return;
-        const result = await api('/map-points', { method: 'POST', body: { name: data.name.trim(), address: data.address.trim(), longitude: Number(data.longitude), latitude: Number(data.latitude) } });
-        state.points = await api('/map-points', { auth: false });
-        state.selectedPoints.push(Number(result.pointId));
-        const select = document.querySelector('#point-select');
-        const option = document.createElement('option'); option.value = result.pointId; option.textContent = data.name.trim(); select.append(option);
-        form.reset(); form.closest('details').open = false; selectedPointMarkup(); toast('点位已加入路线');
-      } else if (form.id === 'publish-form') {
+      else if (form.id === 'publish-form') {
         if (!needLogin()) { formFeedback(form, '请先登录，已填写内容会保留。'); return; }
         if (state.selectedPoints.length < 2) return toast('请至少选择两个点位', true);
         if (pendingUploads) return toast('点位图片正在上传，请完成后再提交', true);
@@ -766,8 +879,8 @@
         const file = form.elements.coverFile.files[0];
         if (file) coverUrl = await uploadImage(file);
         const editId = editingRoute?.routeId;
-        const result = await api(editId ? `/routes/${editId}` : '/routes', { method: editId ? 'PUT' : 'POST', body: { title: data.title.trim(), description: data.description.trim(), coverUrl, routeKind: data.routeKind, recommendedMinutes: data.recommendedMinutes ? Number(data.recommendedMinutes) : 60, availableFrom: official ? data.availableFrom : null, availableUntil: official ? data.availableUntil : null, checkinBonusPoints: Number(data.checkinBonusPoints), pointIds: state.selectedPoints, keywordIds: state.selectedKeywords,
-          pointContents: state.selectedPoints.map(pointId => ({ pointId, description: pointContents[pointId]?.description || null, imageUrl: pointContents[pointId]?.imageUrl || null })), expectedVersion: editingRoute?.version ?? null,
+        const result = await api(editId ? `/routes/${editId}` : '/routes', { method: editId ? 'PUT' : 'POST', body: { title: data.title.trim(), description: data.description.trim(), coverUrl, routeKind: data.routeKind, recommendedMinutes: data.recommendedMinutes ? Number(data.recommendedMinutes) : 60, availableFrom: official ? data.availableFrom : null, availableUntil: official ? data.availableUntil : null, checkinBonusPoints: Number(data.checkinBonusPoints), keywordIds: state.selectedKeywords,
+          points: state.selectedPoints.map(pointId => { const p = state.points.find(x => x.pointId === pointId); return { provider: p.provider, poiId: p.poiId, description: pointContents[pointId]?.description || null, imageUrl: pointContents[pointId]?.imageUrl || null }; }), expectedVersion: editingRoute?.version ?? null,
           rewardTotalSlots: funded ? Number(data.rewardTotalSlots) : null, rewardDeadline: funded ? data.rewardDeadline : null } });
         await refreshMe(); await navigate('my'); toast(`路线 #${result.routeId} 已提交，等待管理员审核${funded ? '；悬赏积分已预扣' : ''}`);
       } else if (form.id === 'keyword-form') { await api('/admin/keywords', { method: 'POST', body: { name: data.name.trim() } }); await renderAdmin(); toast('标签已添加'); }

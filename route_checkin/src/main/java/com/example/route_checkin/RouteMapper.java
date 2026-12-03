@@ -11,11 +11,12 @@ import org.apache.ibatis.annotations.Options;
 public interface RouteMapper {
     @Select("""
         <script>
-        SELECT r.route_id AS routeId, r.title, r.description, r.cover_url AS coverUrl, r.route_kind AS routeKind, r.recommended_minutes AS recommendedMinutes,
+        SELECT r.route_id AS routeId, r.version, r.title, r.description, r.cover_url AS coverUrl, r.route_kind AS routeKind, r.recommended_minutes AS recommendedMinutes,
                r.published_at AS publishedAt, u.nickname AS publisherNickname,
                r.checkin_bonus_points AS checkinBonusPoints,r.reward_total_slots AS rewardTotalSlots,
                r.reward_claimed_slots AS rewardClaimedSlots,r.reward_deadline AS rewardDeadline,
                r.reward_escrow_points AS rewardEscrowPoints,r.reward_refund_reason AS rewardRefundReason,
+               (SELECT COUNT(*) FROM route_like l WHERE l.route_id=r.route_id AND l.is_active=1) AS likeCount,
                (SELECT COUNT(*) FROM route_checkin c WHERE c.route_id=r.route_id) AS checkinCount,
                (SELECT COUNT(*) FROM route_favorite f
                 WHERE f.route_id = r.route_id AND f.is_active = 1) AS favoriteCount
@@ -84,9 +85,12 @@ public interface RouteMapper {
     Map<String, Object> publishedDetail(@Param("id") long id);
 
     @Select("""
-        SELECT rp.sequence_no AS sequenceNo, p.point_id AS pointId, p.point_name AS pointName,
-               p.longitude, p.latitude, p.address_text AS addressText, p.description, rp.description AS pointDescription, rp.image_url AS imageUrl, rp.stay_minutes AS stayMinutes, rp.note
-        FROM route_point rp JOIN map_point p ON p.point_id = rp.point_id
+        SELECT rp.sequence_no AS sequenceNo, rp.provider, rp.poi_id AS poiId,
+               rp.point_name AS pointName, rp.longitude, rp.latitude,
+               rp.address_text AS addressText, rp.coordinate_system AS coordinateSystem,
+               rp.description AS pointDescription, rp.image_url AS imageUrl,
+               rp.stay_minutes AS stayMinutes, rp.note
+        FROM route_point rp
         WHERE rp.route_id = #{id} ORDER BY rp.sequence_no
         """)
     @Options(flushCache = Options.FlushCachePolicy.TRUE)

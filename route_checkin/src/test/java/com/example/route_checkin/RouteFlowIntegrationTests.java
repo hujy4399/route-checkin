@@ -4,16 +4,20 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @SpringBootTest(properties="app.rewards.scheduling-enabled=false")
 @Transactional
 class RouteFlowIntegrationTests {
     @Autowired ProjectService service;
     @Autowired JdbcTemplate jdbc;
+    @MockitoBean AmapPoiService amap;
+    @BeforeEach void stubPois() { TestPois.stub(amap); }
 
     String user() {
         String name = "flow_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
@@ -24,14 +28,16 @@ class RouteFlowIntegrationTests {
     @Test
     void optionalRouteReviewAndInteractionsWorkAgainstMysql() {
         String author = user(), viewer = user();
-        long first = service.createMapPoint(author, new ApiController.MapPointRequest("起点", 116.39, 39.98, null));
-        long last = service.createMapPoint(author, new ApiController.MapPointRequest("终点", 116.40, 39.99, "测试地址"));
-        long route = service.createRoute(author, new ApiController.RouteRequest("可选字段测试", null, null, "NORMAL", null, null, null, null, List.of(first, last), null));
+        var chosen = List.of(new ApiController.RoutePoi("AMAP", "B000AAA001", "入口集合", null),
+            new ApiController.RoutePoi("AMAP", "B000AAA002", null, null));
+        long route = service.createRoute(author, new ApiController.RouteRequest("可选字段测试", null, null,
+            "NORMAL", null, null, null, null, null, null, null, null, null, null, chosen));
         assertEquals("", service.reviewDetail(route).get("description"));
         assertEquals(60, ((Number) service.reviewDetail(route).get("recommendedMinutes")).intValue());
         assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> service.routeDetail(route));
         service.reviewRoute(route, author, true);
         assertEquals(2, ((List<?>) service.routeDetail(route).get("points")).size());
+        assertEquals(1, service.routesByPoi("AMAP", "B000AAA001").size());
         service.setInteraction(route, viewer, true, true);
         service.setInteraction(route, viewer, false, true);
         long awarded = service.balance(service.userId(author));
@@ -50,8 +56,7 @@ class RouteFlowIntegrationTests {
     @Test
     void authorCanInteractWithOwnRouteWithoutRewardingThemself() {
         String author = user();
-        long first = service.createMapPoint(author, new ApiController.MapPointRequest("起点", 116.39, 39.98, null));
-        long last = service.createMapPoint(author, new ApiController.MapPointRequest("终点", 116.40, 39.99, null));
+        long first = TestPois.newPoint(), last = TestPois.newPoint();
         long route = service.createRoute(author, new ApiController.RouteRequest("自有路线", null, null, "NORMAL", null, null, null, null, List.of(first, last), null));
         service.reviewRoute(route, author, true);
         service.setInteraction(route, author, true, true);

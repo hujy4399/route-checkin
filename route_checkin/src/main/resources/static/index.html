@@ -7,16 +7,15 @@
   <title>城迹 · 城市路线打卡</title>
   <meta name="description" content="发现城市路线，记录沿途风景，用脚步兑换惊喜。">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="/styles.css">
-  <script defer src="/vendor/leaflet/leaflet.js"></script>
   <script defer src="/maps.js"></script>
   <script defer src="/app.js"></script>
 </head>
-<body>
+<body class="home-view">
   <a class="skip-link" href="#main-content">跳到主要内容</a>
   <div class="shell">
-    <aside class="sidebar" aria-label="主导航">
+    <button id="nav-trigger" class="nav-trigger" type="button" aria-label="展开导航栏" aria-controls="side-nav" aria-expanded="false"><span></span><span></span><span></span></button>
+    <aside id="sidebar" class="sidebar" aria-label="主导航">
       <a class="brand" href="/" aria-label="城迹首页">
         <span class="brand-mark" aria-hidden="true">城迹</span>
         <span><strong>城迹</strong><small>CITY TRAILS</small></span>
@@ -48,28 +47,31 @@
           <button id="account-button" class="account-button" type="button">登录 / 注册</button>
         </div>
       </header>
-
       <main id="main-content">
-        <section id="hero" class="hero" aria-label="京城漫游路书">
-          <div class="hero-art" aria-hidden="true">
-            <svg class="hero-landscape" viewBox="0 0 1400 420" preserveAspectRatio="none">
-              <defs><pattern id="hero-map-grid" width="48" height="48" patternUnits="userSpaceOnUse" patternTransform="rotate(-18)"><path d="M48 0H0V48" fill="none" stroke="#c2ddbb" stroke-opacity=".12" stroke-width="1"/></pattern></defs>
-              <rect width="1400" height="420" fill="url(#hero-map-grid)"/>
-              <path class="hero-wave hero-wave-deep" d="M0 335C118 288 174 402 305 378c106-20 112-91 207-86 82 4 119 88 223 59 98-28 118-93 226-67 86 21 117 98 226 61 83-28 141-27 213-2v77H0Z"/>
-              <path class="hero-wave hero-wave-light" d="M0 363c96-8 111 39 217 25 99-13 105-47 175-34 85 16 87 63 188 48 92-14 114-58 194-48 97 13 121 54 220 38 70-12 112-37 183-21 92 20 140 48 223 26v23H0Z"/>
-              <path class="hero-wave hero-wave-red" d="M1040 420c79-33 100-54 186-37 67 13 99 15 174-21v58Z"/>
-            </svg>
+        <section id="hero" class="hero" aria-label="北京城市路线首页">
+          <div class="hero-slide-track" aria-hidden="true">
+            <div class="hero-slide"><img src="/assets/home/temple-night.jpg" alt="" fetchpriority="high"></div>
+            <div class="hero-slide"><img src="/assets/home/autumn-canopy.jpg" alt="" loading="lazy"></div>
+            <div class="hero-slide"><img src="/assets/home/beijing-skyline.jpg" alt="" loading="lazy"></div>
           </div>
-          <div class="hero-copy">
-            <span class="eyebrow">CITY TRAILS&nbsp; · &nbsp;BEIJING</span>
-            <h1>把城市，<br><span>走成自己的故事。</span></h1>
-            <p>从熟悉的街角出发，遇见新的风景。<br>挑一条路线，今天就去打卡。</p>
-            <button class="hero-button" type="button" data-view="map">看看沿途点位 <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button>
-            <div class="hero-location"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/></svg><span>北京<span class="hero-location-dot">·</span>京城漫游路书</span></div>
+          <div class="hero-shade" aria-hidden="true"></div>
+          <div class="hero-center">
+            <p class="hero-kicker">城迹 · CITY TRAILS</p>
+            <form id="hero-search" class="hero-search" role="search">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
+              <input name="q" aria-label="搜索城市路线" placeholder="搜索路线名称、沿途风景或玩法" autocomplete="off">
+              <button type="submit">探索路线</button>
+            </form>
           </div>
-          <figure class="hero-photo" aria-label="北京秋日街巷：银杏、朱红院墙与远处白塔">
-            <img class="hero-photo-image" src="/vendor/leaflet/city-trails/beijing-hero-ginkgo.jpg" alt="北京秋日街巷，银杏树映着朱红院墙，远处可见白塔" width="1440" height="960" fetchpriority="high">
-          </figure>
+          <div class="hero-bottom">
+            <div class="hero-caption"><span class="hero-caption-index" id="hero-slide-index">01 / 03</span><strong id="hero-slide-name">天坛 · 星光下的北京</strong></div>
+            <div class="hero-controls" aria-label="首页图片轮播">
+              <button type="button" class="hero-arrow" data-slide-step="-1" aria-label="上一张图片">‹</button>
+              <div class="hero-dots"><button type="button" data-slide-to="0" aria-label="查看天坛夜景" aria-current="true"></button><button type="button" data-slide-to="1" aria-label="查看秋日树冠"></button><button type="button" data-slide-to="2" aria-label="查看北京天际线"></button></div>
+              <button type="button" class="hero-arrow" data-slide-step="1" aria-label="下一张图片">›</button>
+            </div>
+            <a class="hero-scroll" href="#view-root">下滑发现路线 <span aria-hidden="true">↓</span></a>
+          </div>
         </section>
         <section id="view-root" class="view-root" aria-live="polite"></section>
       </main>

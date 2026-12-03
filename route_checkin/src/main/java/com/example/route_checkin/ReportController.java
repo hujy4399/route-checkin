@@ -36,7 +36,7 @@ public class ReportController {
             document.createParagraph().createRun().setText("城市路线打卡统计报表");
             addTable(document, "路线收藏排行", service.rankings("routes"), "routeId", "title");
             addTable(document, "用户积分排行", service.rankings("users"), "userId", "nickname");
-            addTable(document, "地图点位欢迎度排行", service.rankings("points"), "pointId", "pointName");
+            addTable(document, "地图点位欢迎度排行", service.rankings("points"), "poiId", "pointName");
             document.write(out);
             return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=route-rankings.docx")

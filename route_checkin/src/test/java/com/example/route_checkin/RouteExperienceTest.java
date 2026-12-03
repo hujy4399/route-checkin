@@ -14,10 +14,12 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 class RouteExperienceTest {
     final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     final RouteMapper mapper = mock(RouteMapper.class);
-    final ProjectService service = new ProjectService(jdbc, mapper, mock(PasswordEncoder.class));
+    final AmapPoiService amap = mock(AmapPoiService.class);
+    final ProjectService service = new ProjectService(jdbc, mapper, mock(PasswordEncoder.class), amap);
 
     @Test
     void allowsRouteWithoutOptionalFields() {
+        TestPois.stub(amap);
         when(jdbc.queryForObject(anyString(), eq(Long.class), eq("author"))).thenReturn(7L);
         when(jdbc.queryForObject(anyString(), eq(Integer.class), anyLong())).thenReturn(1);
         doAnswer(invocation -> {

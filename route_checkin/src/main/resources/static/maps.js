@@ -1,120 +1,187 @@
-/* Map helpers: all coordinates are WGS84. External services are optional. */
+/* AMap supplies places on demand; the database stores only selected route places. */
 window.CityMaps = (() => {
-  const config = { search: 'https://photon.komoot.io/api/', routing: 'https://routing.openstreetmap.de/routed-foot/route/v1/driving/' };
-  const cache = new Map();
-  const routeCache = new Map();
   const escape = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  function popup(point, role = '') {
-    const image = /^(https?:\/\/|\/media\/[a-f0-9-]+\.png$)/i.test(point.imageUrl || '') ? point.imageUrl : '';
-    return `<div class="point-popup"><strong>${escape(role)}${role ? ' · ' : ''}${escape(point.pointName)}</strong><p>${escape(point.addressText || '')}</p>${image ? `<img src="${escape(image)}" alt="点位图片">` : ''}${point.pointDescription || point.description ? `<p class="route-description">${escape(point.pointDescription || point.description)}</p>` : ''}</div>`;
+  let sdkPromise;
+  async function sdk() {
+    if (!sdkPromise) sdkPromise = (async () => {
+      const config = await (await fetch('/api/map/config')).json();
+      if (!config.configured) throw new Error('请先配置高德地图 Key，见项目 README');
+      window._AMapSecurityConfig = { serviceHost: location.origin + '/_AMapService' };
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(config.jsKey)}`;
+        script.onload = resolve; script.onerror = () => reject(new Error('高德地图脚本加载失败'));
+        document.head.append(script);
+      });
+      return window.AMap;
+    })().catch(error => { sdkPromise = null; throw error; });
+    return sdkPromise;
   }
-  function create(id, onClick) {
+  async function create(id) {
     const node = document.getElementById(id);
-    if (!window.L) {
-      node.innerHTML = '<div class="map-placeholder">地图资源未加载，可搜索本地点位或手动填写坐标。</div>';
+    try {
+      const AMap = await sdk();
+      return node?.isConnected ? new AMap.Map(id, { zoom: 12, center: [116.4074, 39.9042], isHotspot: true }) : null;
+    } catch (error) {
+      if (node) node.innerHTML = `<div class="map-placeholder">${escape(error.message)}</div>`;
       return null;
     }
-    const map = L.map(node, { zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false }).setView([39.9042, 116.4074], 12);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
-    if (onClick) map.on('click', e => onClick(e.latlng));
-    return map;
   }
   function locate(map, onError) {
-    if (!navigator.geolocation) return onError('浏览器不支持定位，请搜索城市或手动移动地图');
+    if (!map || !navigator.geolocation) return onError('地图或浏览器定位不可用');
     navigator.geolocation.getCurrentPosition(p => {
-      if (map && map.getContainer().isConnected) map.setView([p.coords.latitude, p.coords.longitude], 14);
-    }, () => onError('未获得位置，请搜索城市或地点定位'), { timeout: 10000 });
+      AMap.convertFrom([p.coords.longitude, p.coords.latitude], 'gps', (status, result) => {
+        if (status === 'complete' && result.locations?.[0]) map.setZoomAndCenter(15, result.locations[0]);
+        else onError('定位坐标转换失败');
+      });
+    }, () => onError('未获得位置，请搜索地点'), { timeout: 10000 });
   }
-  async function search(query, map, signal) {
-    const c = map?.getCenter();
-    const key = query + ':' + (c ? `${c.lat.toFixed(2)},${c.lng.toFixed(2)}` : '');
-    if (cache.has(key)) return cache.get(key);
-    const params = new URLSearchParams({ q: query, limit: '6' });
-    if (c) { params.set('lat', c.lat); params.set('lon', c.lng); }
-    const response = await fetch(config.search + '?' + params, { signal });
-    if (!response.ok) throw new Error('在线地点搜索暂不可用');
-    const data = await response.json();
-    const results = (data.features || []).filter(f => f.geometry?.type === 'Point').map(f => {
-      const p = f.properties;
-      return { pointName: p.name || p.street || query, longitude: f.geometry.coordinates[0], latitude: f.geometry.coordinates[1], addressText: [...new Set([p.country, p.state, p.city, p.district, p.street, p.housenumber].filter(Boolean))].join(' ') };
-    });
-    if (cache.size > 60) cache.clear();
-    cache.set(key, results);
-    return results;
+  function popup(point, role = '') {
+    const image = /^(https?:\/\/|\/media\/[a-f0-9-]+\.png$)/i.test(point.imageUrl || '') ? point.imageUrl : '';
+    return `<div class="point-popup"><strong>${escape(role)}${role ? ' · ' : ''}${escape(point.pointName)}</strong><p>${escape(point.addressText || '')}</p>${image ? `<img src="${escape(image)}" alt="点位图片">` : ''}${point.pointDescription ? `<p class="route-description">${escape(point.pointDescription)}</p>` : ''}</div>`;
   }
-  function bindSearch(inputId, resultsId, getPoints, map, onSelect) {
+  async function position(point) {
+    const raw = [Number(point.longitude), Number(point.latitude)];
+    if (point.coordinateSystem !== 'WGS84') return raw;
+    return new Promise(resolve => AMap.convertFrom(raw, 'gps', (status, result) =>
+      resolve(status === 'complete' && result.locations?.[0] ? result.locations[0] : raw)));
+  }
+  function bindPlaces(inputId, resultsId, map, onSelect, { selectableOnly = false, onError = console.warn } = {}) {
     const input = document.getElementById(inputId), box = document.getElementById(resultsId);
-    let timer, controller, version = 0;
-    input.addEventListener('input', () => {
-      clearTimeout(timer); controller?.abort();
-      const current = ++version, q = input.value.trim();
-      box.replaceChildren();
-      if (!q) return;
-      const local = getPoints().filter(p => `${p.pointName} ${p.addressText || ''}`.toLowerCase().includes(q.toLowerCase())).slice(0, 8);
-      const render = (items, message) => {
-        if (current !== version || !box.isConnected) return;
-        box.innerHTML = items.map((p, i) => `<button type="button" class="search-result" data-result="${i}"><strong>${escape(p.pointName)}</strong><small>${p.pointId ? '已有点位 · ' : ''}${escape(p.addressText || `${p.latitude}, ${p.longitude}`)}</small></button>`).join('') + `<p class="help">${escape(message)}</p>`;
-        box.querySelectorAll('[data-result]').forEach(b => b.addEventListener('click', () => onSelect(items[Number(b.dataset.result)])));
-      };
-      render(local, '正在搜索在线地点…');
-      timer = setTimeout(async () => {
-        controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 9000);
-        try {
-          const remote = await search(q, map, controller.signal);
-          render([...local, ...remote.filter(p => !local.some(l => Math.abs(Number(l.latitude) - p.latitude) < .00005 && Math.abs(Number(l.longitude) - p.longitude) < .00005))], '选择结果定位；数据 © OpenStreetMap / Photon');
-        } catch (_) { render(local, '在线搜索不可用，仍可选已有点位、地图选点或手动填写坐标。'); }
-        finally { clearTimeout(timeout); }
-      }, 800);
-    });
-    return () => { ++version; clearTimeout(timer); controller?.abort(); };
+    let searchTimer, markerTimer, searchVersion = 0, markerVersion = 0, hotspotVersion = 0, markers = [], stopped = false;
+    const closeResults = () => { ++searchVersion; clearTimeout(searchTimer); box.replaceChildren(); };
+    async function choose(point, focusMap = true) {
+      ++hotspotVersion;
+      closeResults();
+      input.blur();
+      if (focusMap && map) {
+        const coord = await position(point);
+        if (!stopped) map.setZoomAndCenter(15, coord);
+      }
+      if (!stopped) onSelect(point);
+    }
+    async function chooseHotspot(event) {
+      const poiId = event?.id;
+      if (!selectableOnly || !poiId || !/^[A-Za-z0-9]{6,30}$/.test(poiId)) return;
+      const current = ++hotspotVersion;
+      try {
+        const response = await fetch(`/api/pois/${encodeURIComponent(poiId)}`);
+        const point = await response.json();
+        if (!response.ok) throw new Error(point.detail || '地图地点加载失败');
+        if (current === hotspotVersion && !stopped) await choose(point, false);
+      } catch (error) { if (current === hotspotVersion && !stopped) onError(error.message); }
+    }
+    async function search() {
+      const current = ++searchVersion, q = input.value.trim();
+      if (!q) { box.replaceChildren(); return; }
+      box.innerHTML = '<p class="help">正在搜索…</p>';
+      try {
+        const response = await fetch(`/api/pois/search?q=${encodeURIComponent(q)}`), data = await response.json();
+        if (!response.ok) throw new Error(data.detail || '地点搜索失败');
+        if (current !== searchVersion || !box.isConnected) return;
+        box.innerHTML = data.length ? data.map((p, i) => `<button type="button" class="search-result" data-result="${i}"><strong>${escape(p.pointName)}</strong><small>${escape(p.addressText || '')}</small></button>`).join('') : '<p class="help">没有匹配地点，请换个关键词。</p>';
+        box.querySelectorAll('[data-result]').forEach(button =>
+          button.addEventListener('click', () => choose(data[Number(button.dataset.result)])));
+      } catch (error) { if (current === searchVersion && box.isConnected) box.textContent = error.message; }
+    }
+    async function loadUsed() {
+      if (!map || stopped) return;
+      const current = ++markerVersion;
+      if (map.getZoom() < 10) { map.remove(markers); markers = []; return; }
+      const bounds = map.getBounds(), sw = bounds.getSouthWest(), ne = bounds.getNorthEast();
+      const params = new URLSearchParams({ west: sw.lng, east: ne.lng, south: sw.lat, north: ne.lat });
+      try {
+        const response = await fetch('/api/pois/used?' + params), data = await response.json();
+        if (!response.ok) throw new Error(data.detail || '路线点位加载失败');
+        if (current !== markerVersion || stopped) return;
+        const points = data;
+        const coords = await Promise.all(points.map(position));
+        if (current !== markerVersion || stopped) return;
+        const visible = map.getBounds();
+        const nextMarkers = points.flatMap((p, i) => {
+          const coord = coords[i], lng = coord.lng ?? coord[0], lat = coord.lat ?? coord[1];
+          if (!visible.contains(new AMap.LngLat(lng, lat))) return [];
+          const marker = new AMap.Marker({ position: coords[i], title: p.pointName, map, zIndex: 100 });
+          marker.on('click', () => choose(p, false));
+          return [marker];
+        });
+        map.remove(markers); markers = nextMarkers;
+      } catch (error) {
+        if (current === markerVersion && !stopped) console.warn(error.message);
+      }
+    }
+    const scheduleSearch = () => { clearTimeout(searchTimer); searchTimer = setTimeout(search, 450); };
+    const scheduleUsed = () => { clearTimeout(markerTimer); markerTimer = setTimeout(loadUsed, 300); };
+    const onKeyDown = event => {
+      if (event.key === 'Escape') closeResults();
+      if (event.key === 'ArrowDown') { const first = box.querySelector('button'); if (first) { event.preventDefault(); first.focus(); } }
+    };
+    const onOutside = event => { if (!input.parentElement.parentElement.contains(event.target)) closeResults(); };
+    input.addEventListener('input', scheduleSearch);
+    input.addEventListener('focus', scheduleSearch);
+    input.addEventListener('keydown', onKeyDown);
+    document.addEventListener('click', onOutside);
+    map?.on('moveend', scheduleUsed); map?.on('zoomend', scheduleUsed);
+    if (selectableOnly) map?.on('hotspotclick', chooseHotspot);
+    loadUsed();
+    return () => {
+      stopped = true; ++searchVersion; ++markerVersion; ++hotspotVersion;
+      clearTimeout(searchTimer); clearTimeout(markerTimer);
+      input.removeEventListener('input', scheduleSearch);
+      input.removeEventListener('focus', scheduleSearch);
+      input.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('click', onOutside);
+      map?.off('moveend', scheduleUsed); map?.off('zoomend', scheduleUsed); map?.remove(markers);
+      if (selectableOnly) map?.off('hotspotclick', chooseHotspot);
+    };
   }
   function route(map, getStatus) {
     if (!map) return { update() {}, destroy() {} };
-    const group = L.layerGroup().addTo(map);
-    let version = 0, timer, controller;
-    function update(points) {
-      const current = ++version;
-      clearTimeout(timer); controller?.abort(); group.clearLayers();
-      const coords = points.map(p => [Number(p.latitude), Number(p.longitude)]);
-      const status = getStatus();
-      points.forEach((p, i) => {
-        const role = i === 0 ? '起点' : i === points.length - 1 ? '终点' : '途经点';
-        const marker = L.marker(coords[i], { icon: L.divIcon({ className: 'route-number', html: `<span>${i + 1}</span>`, iconSize: [30, 30], iconAnchor: [15, 15] }) }).addTo(group).bindPopup(popup(p, role), { maxWidth: 290 });
-        marker.on('mouseover', () => marker.openPopup());
-        marker.on('focus', () => marker.openPopup());
-        marker.getElement()?.addEventListener('focus', () => marker.openPopup());
+    let overlays = [], version = 0, timer;
+    const status = value => { const el = getStatus(); if (el) el.textContent = value; };
+    function clear() { map.remove(overlays); overlays = []; clearTimeout(timer); }
+    async function update(points) {
+      const current = ++version; clear();
+      const coords = await Promise.all(points.map(position));
+      if (current !== version) return;
+      coords.forEach((coord, i) => {
+        const role = i === 0 ? '起点' : i === coords.length - 1 ? '终点' : '途经点';
+        const markerButton = document.createElement('button');
+        markerButton.type = 'button'; markerButton.className = 'route-number';
+        markerButton.setAttribute('aria-label', `${role}：${points[i].pointName}`);
+        markerButton.innerHTML = `<span>${i + 1}</span>`;
+        const marker = new AMap.Marker({ map, position: coord, title: points[i].pointName,
+          content: markerButton, offset: new AMap.Pixel(-15, -15), zIndex: 200 });
+        const info = new AMap.InfoWindow({ content: popup(points[i], role), offset: new AMap.Pixel(0, -28) });
+        const open = () => info.open(map, coord);
+        marker.on('click', open); marker.on('mouseover', open);
+        markerButton.addEventListener('focus', open);
+        overlays.push(marker);
       });
-      if (coords.length) map.fitBounds(L.latLngBounds(coords), { padding: [35, 35], maxZoom: 15, animate: false });
-      if (coords.length < 2) { if (status) status.textContent = '选择至少两个点位后预览路线。'; return; }
-      const guide = L.polyline(coords, { color: '#698078', dashArray: '7 7', weight: 3 }).addTo(group);
-      if (status) status.textContent = '正在规划步行道路；虚线为点位示意连线。';
-      const key = points.map(p => `${p.longitude},${p.latitude}`).join(';');
+      if (overlays.length) map.setFitView(overlays, false, [40, 40, 40, 40], 15);
+      if (coords.length < 2) { status('选择至少两个点位后预览路线。'); return; }
+      const guide = new AMap.Polyline({ map, path: coords, strokeColor: '#698078', strokeStyle: 'dashed', strokeWeight: 3 });
+      overlays.push(guide); status('正在规划步行道路；虚线表示点位顺序。');
       timer = setTimeout(async () => {
-        controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 12000);
         try {
-          let result = routeCache.get(key);
-          if (!result) {
-            const response = await fetch(config.routing + key + '?overview=full&geometries=geojson&steps=false', { signal: controller.signal });
-            if (!response.ok) throw new Error();
-            const data = await response.json();
-            if (data.code !== 'Ok' || !data.routes?.[0]?.geometry) throw new Error();
-            result = data.routes[0];
-            if (routeCache.size > 40) routeCache.clear();
-            routeCache.set(key, result);
+          await new Promise(resolve => AMap.plugin('AMap.Walking', resolve));
+          const walking = new AMap.Walking({ hideMarkers: true });
+          let distance = 0, duration = 0, paths = [];
+          for (let i = 0; i < coords.length - 1; i++) {
+            if (current !== version) return;
+            const result = await new Promise((resolve, reject) => walking.search(coords[i], coords[i + 1],
+              (state, data) => state === 'complete' && data.routes?.[0] ? resolve(data.routes[0]) : reject(new Error('规划失败'))));
+            distance += Number(result.distance || 0); duration += Number(result.time || 0);
+            for (const step of result.steps || []) if (step.path?.length) paths.push(step.path);
           }
-          if (current !== version || !map.getContainer().isConnected) return;
-          group.removeLayer(guide);
-          const line = L.geoJSON(result.geometry, { style: { color: '#236c50', weight: 5 } }).addTo(group);
-          map.fitBounds(line.getBounds(), { padding: [30, 30], maxZoom: 15, animate: false });
-          if (status) status.textContent = `步行道路规划 · ${(result.distance / 1000).toFixed(2)} 公里 · 约 ${Math.ceil(result.duration / 60)} 分钟（仅供参考） · © OpenStreetMap / OSRM`;
-        } catch (_) {
-          if (current === version && status) status.textContent = '道路规划暂不可用，当前虚线仅表示点位顺序，不是实际道路。';
-        } finally { clearTimeout(timeout); }
-      }, 850);
+          if (current !== version) return;
+          map.remove(guide); overlays = overlays.filter(item => item !== guide);
+          paths.forEach(path => overlays.push(new AMap.Polyline({ map, path, strokeColor: '#236c50', strokeWeight: 5 })));
+          status(`步行道路规划 · ${(distance / 1000).toFixed(2)} 公里 · 约 ${Math.ceil(duration / 60)} 分钟（仅供参考）`);
+        } catch (_) { if (current === version) status('道路规划暂不可用，虚线仅表示点位顺序。'); }
+      }, 700);
     }
-    return { update, destroy() { ++version; clearTimeout(timer); controller?.abort(); } };
+    return { update, destroy() { ++version; clear(); } };
   }
-  return { config, create, locate, bindSearch, route, popup };
+  return { create, locate, bindPlaces, route, popup, position };
 })();

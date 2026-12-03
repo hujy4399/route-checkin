@@ -5,17 +5,21 @@ import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @SpringBootTest(properties="app.rewards.scheduling-enabled=false")
 @Transactional
 class RoutePaginationTests {
     @Autowired ProjectService service;
     @Autowired JdbcTemplate jdbc;
+    @MockitoBean AmapPoiService amap;
+    @BeforeEach void stubPois() { TestPois.stub(amap); }
     @SuppressWarnings("unchecked")
     List<Map<String,Object>> content(Map<String,Object> page) { return (List<Map<String,Object>>)page.get("content"); }
 
@@ -81,28 +85,28 @@ class RoutePaginationTests {
     }
 
     @Test
-    void disablingCatalogItemsHidesChoicesButPreservesExistingRoutesAndCanBeReversed() {
+    void labelsCanBeDisabledWhilePoiRouteDiscoveryRemainsAvailable() {
         String name="catalog_"+UUID.randomUUID().toString().replace("-", "").substring(0,12);
         jdbc.update("INSERT INTO app_user(username,password_hash,nickname,account_status) VALUES(?,'test',?,'ACTIVE')",name,name);
-        long first=service.createMapPoint(name,new ApiController.MapPointRequest(name,116.39,39.98,null));
-        long last=service.createMapPoint(name,new ApiController.MapPointRequest(name+"last",116.40,39.99,null));
+        long first=TestPois.newPoint(), last=TestPois.newPoint();
         long label=service.ensureKeyword(name);
         var request=new ApiController.RouteRequest(name,null,null,"NORMAL",null,null,null,null,List.of(first,last),List.of(label));
         long id=service.createRoute(name,request);
         jdbc.update("UPDATE `route` SET route_status='PUBLISHED' WHERE route_id=?",id);
-        service.setKeywordActive(label,false);service.setMapPointActive(first,false);
+        String firstPoi=String.format("T%09d",first);
+        service.setKeywordActive(label,false);service.setMapPointActive("AMAP",firstPoi,false);
         assertTrue(service.keywords().stream().noneMatch(k->((Number)k.get("keywordId")).longValue()==label));
-        assertTrue(service.mapPoints().stream().noneMatch(p->((Number)p.get("pointId")).longValue()==first));
+        assertEquals(1,service.routesByPoi("AMAP",firstPoi).size());
+        assertTrue(service.adminMapPoints().stream().anyMatch(p->firstPoi.equals(p.get("poiId")) && "DISABLED".equals(p.get("pointStatus"))));
         assertEquals(2,((List<?>)service.routeDetail(id).get("points")).size());
         assertTrue(((List<?>)service.routeDetail(id).get("keywords")).contains(name));
         assertTrue(service.adminKeywords().stream().anyMatch(k->((Number)k.get("keywordId")).longValue()==label && ((Number)k.get("routeCount")).intValue()==1));
-        assertTrue(service.adminMapPoints().stream().anyMatch(p->((Number)p.get("pointId")).longValue()==first && ((Number)p.get("routeCount")).intValue()==1));
-        assertThrows(ResponseStatusException.class,()->service.createRoute(name,request));
-        service.setMapPointActive(first,true);
         assertThrows(ResponseStatusException.class,()->service.createRoute(name,request));
         service.setKeywordActive(label,true);
+        assertThrows(ResponseStatusException.class,()->service.createRoute(name,request));
+        service.setMapPointActive("AMAP",firstPoi,true);
         assertTrue(service.createRoute(name,request)>0);
         assertThrows(ResponseStatusException.class,()->service.setKeywordActive(label,null));
-        assertThrows(ResponseStatusException.class,()->service.setMapPointActive(Long.MAX_VALUE,false));
+        assertThrows(ResponseStatusException.class,()->service.setMapPointActive("AMAP",firstPoi,null));
     }
 }

@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -25,12 +26,18 @@ public class ProjectService {
     private final JdbcTemplate jdbc;
     private final RouteMapper routes;
     private final PasswordEncoder encoder;
+    private final AmapPoiService amap;
+    private RoutePreviewService previews;
 
-    public ProjectService(JdbcTemplate jdbc, RouteMapper routes, PasswordEncoder encoder) {
+    public ProjectService(JdbcTemplate jdbc, RouteMapper routes, PasswordEncoder encoder, AmapPoiService amap) {
         this.jdbc = jdbc;
         this.routes = routes;
         this.encoder = encoder;
+        this.amap = amap;
     }
+
+    @Autowired
+    public void setRoutePreviewService(RoutePreviewService previews) { this.previews = previews; }
 
     private ResponseStatusException bad(String message) {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
@@ -127,6 +134,16 @@ public class ProjectService {
         long pages = total / size + (total % size == 0 ? 0 : 1);
         int actualPage = total == 0 ? 0 : (int) Math.min(page, pages - 1);
         var content = routes.listPublished(keyword, q, size, (long) actualPage * size, sort);
+        if (!content.isEmpty() && previews != null) {
+            content = content.stream().map(route -> {
+                Map<String, Object> card = new HashMap<>(route);
+                long routeId = ((Number) route.get("routeId")).longValue();
+                long version = ((Number) route.get("version")).longValue();
+                String previewUrl = previews.urlIfReady(routeId, version);
+                if (previewUrl != null) card.put("previewUrl", previewUrl);
+                return card;
+            }).toList();
+        }
         return Map.of("content", content, "totalElements", total, "totalPages", pages,
             "page", actualPage, "size", size, "sort", sort);
     }
@@ -181,12 +198,58 @@ public class ProjectService {
         return number(keyword.get("keyword_id"));
     }
 
-    public List<Map<String, Object>> mapPoints() {
+    public Map<String, Object> mapConfig() { return amap.config(); }
+
+    public List<Map<String, Object>> searchPois(String q, String city) {
+        return amap.search(q, city).stream().filter(p -> !isBlocked("AMAP", String.valueOf(p.get("poiId")))).toList();
+    }
+
+    public Map<String, Object> poi(String poiId) {
+        Map<String, Object> point = amap.resolve(poiId);
+        if (isBlocked("AMAP", poiId)) throw bad("该地点暂不可选");
+        return point;
+    }
+
+    public List<Map<String, Object>> usedPois(double west, double east, double south, double north) {
+        if (!Double.isFinite(west) || !Double.isFinite(east)
+                || !Double.isFinite(south) || !Double.isFinite(north)
+                || west < -180 || east > 180 || south < -90 || north > 90
+                || west >= east || south >= north || east - west > 10 || north - south > 10)
+            throw bad("地图范围无效，请放大地图后重试");
+        // Legacy coordinates are WGS84 and may differ from the GCJ-02 map viewport.
+        // Expand the SQL window, then the browser clips converted markers to the viewport.
         return jdbc.queryForList("""
-            SELECT point_id AS pointId,point_name AS pointName,longitude,latitude,
-                   address_text AS addressText FROM map_point
-            WHERE point_status='ACTIVE' ORDER BY point_id
-            """);
+            SELECT rp.provider,rp.poi_id AS poiId,MAX(rp.point_name) AS pointName,
+                   MAX(rp.longitude) AS longitude,MAX(rp.latitude) AS latitude,
+                   MAX(rp.address_text) AS addressText,
+                   MAX(rp.coordinate_system) AS coordinateSystem
+            FROM route_point rp JOIN `route` r ON r.route_id=rp.route_id
+            LEFT JOIN poi_moderation m ON m.provider=rp.provider AND m.poi_id=rp.poi_id
+            WHERE r.route_status='PUBLISHED' AND COALESCE(m.is_blocked,0)=0
+              AND rp.longitude BETWEEN ? AND ? AND rp.latitude BETWEEN ? AND ?
+            GROUP BY rp.provider,rp.poi_id
+            ORDER BY COUNT(DISTINCT rp.route_id) DESC,rp.provider,rp.poi_id
+            LIMIT 500
+            """, Math.max(-180, west - 0.02), Math.min(180, east + 0.02),
+                 Math.max(-90, south - 0.02), Math.min(90, north + 0.02));
+    }
+
+    private boolean isBlocked(String provider, String poiId) {
+        Integer blocked = jdbc.queryForObject("SELECT COUNT(*) FROM poi_moderation WHERE provider=? AND poi_id=? AND is_blocked=1",
+            Integer.class, provider, poiId);
+        return blocked != null && blocked > 0;
+    }
+
+    public List<Map<String, Object>> routesByPoi(String provider, String poiId) {
+        if (provider == null || !provider.matches("AMAP|LEGACY") || poiId == null
+                || !poiId.matches("[A-Za-z0-9-]{1,80}")) throw bad("点位 ID 无效");
+        return jdbc.queryForList("""
+            SELECT r.route_id AS routeId,r.title,r.cover_url AS coverUrl,
+                   r.description,r.published_at AS publishedAt
+            FROM route_point rp JOIN `route` r ON r.route_id=rp.route_id
+            WHERE rp.provider=? AND rp.poi_id=? AND r.route_status='PUBLISHED'
+            ORDER BY r.published_at DESC,r.route_id DESC
+            """, provider, poiId);
     }
 
     public List<Map<String, Object>> adminKeywords() {
@@ -199,13 +262,15 @@ public class ProjectService {
 
     public List<Map<String, Object>> adminMapPoints() {
         return jdbc.queryForList("""
-            SELECT p.point_id AS pointId,p.point_name AS pointName,p.point_status AS pointStatus,
-                   p.address_text AS addressText,u.nickname AS creatorNickname,
-                   (SELECT COUNT(*) FROM route_point rp WHERE rp.point_id=p.point_id) AS routeCount
-            FROM map_point p JOIN app_user u ON u.user_id=p.created_by
-            ORDER BY p.point_status,p.point_id DESC
+            SELECT p.provider,p.poi_id AS poiId,MAX(p.point_name) AS pointName,
+                   COUNT(DISTINCT p.route_id) AS routeCount,
+                   CASE WHEN MAX(COALESCE(m.is_blocked,0))=1 THEN 'DISABLED' ELSE 'ACTIVE' END AS pointStatus
+            FROM route_point p LEFT JOIN poi_moderation m
+              ON m.provider=p.provider AND m.poi_id=p.poi_id
+            GROUP BY p.provider,p.poi_id ORDER BY routeCount DESC,p.provider,p.poi_id LIMIT 100
             """);
     }
+
 
     @Transactional
     public void setKeywordActive(long id, Boolean active) {
@@ -215,11 +280,15 @@ public class ProjectService {
     }
 
     @Transactional
-    public void setMapPointActive(long id, Boolean active) {
-        if (active == null) throw bad("请指定点位是否启用");
-        row("SELECT point_id FROM map_point WHERE point_id=? FOR UPDATE", id);
-        jdbc.update("UPDATE map_point SET point_status=? WHERE point_id=?", active ? "ACTIVE" : "DISABLED", id);
+    public void setMapPointActive(String provider, String poiId, Boolean active) {
+        if (active == null || provider == null || !provider.matches("AMAP|LEGACY")
+                || poiId == null || !poiId.matches("[A-Za-z0-9-]{1,80}")) throw bad("点位状态或 ID 无效");
+        jdbc.update("""
+            INSERT INTO poi_moderation(provider,poi_id,is_blocked) VALUES(?,?,?)
+            ON DUPLICATE KEY UPDATE is_blocked=VALUES(is_blocked)
+            """, provider, poiId, active ? 0 : 1);
     }
+
 
     public List<Map<String, Object>> keywords() {
         return jdbc.queryForList(
@@ -293,18 +362,6 @@ public class ProjectService {
             """);
     }
 
-    @Transactional
-    public long createMapPoint(String username, ApiController.MapPointRequest request) {
-        if (request.name() == null || request.name().isBlank() || request.longitude() == null
-                || request.latitude() == null || request.longitude() < -180 || request.longitude() > 180
-                || request.latitude() < -90 || request.latitude() > 90
-                || !Double.isFinite(request.longitude()) || !Double.isFinite(request.latitude())
-                || request.name().length() > 100 || (request.address() != null && request.address().length() > 255)) throw bad("点位名称和合法经纬度必填");
-        return insert("""
-            INSERT INTO map_point(point_name,longitude,latitude,address_text,created_by,point_status)
-            VALUES(?,?,?,?,?,'ACTIVE')
-            """, request.name(), request.longitude(), request.latitude(), request.address(), userId(username));
-    }
 
     @Transactional
     public long createKeyword(String name) {
@@ -336,8 +393,9 @@ public class ProjectService {
             """, request.title().trim(), request.description() == null ? "" : request.description().trim(), request.coverUrl(), publisher, kind, request.recommendedMinutes() == null ? 60 : request.recommendedMinutes(),
             request.availableFrom() == null ? null : Timestamp.valueOf(request.availableFrom()),
             request.availableUntil() == null ? null : Timestamp.valueOf(request.availableUntil()), bonus);
-        saveRouteRelations(id, request);
+        saveRouteRelations(id, request, Map.of());
         reserveBounty(id, publisher, request);
+        if (previews != null) previews.scheduleAfterCommit(id);
         return id;
     }
 
@@ -402,6 +460,22 @@ public class ProjectService {
         return request.checkinBonusPoints() == null ? ("OFFICIAL_EVENT".equals(request.routeKind()) ? 100 : 0) : request.checkinBonusPoints();
     }
 
+    private List<ApiController.RoutePoi> selectedPois(ApiController.RouteRequest request) {
+        if (request.points() != null) return request.points();
+        // Old numeric request objects are retained for Java callers. Their synthetic IDs
+        // still need to resolve through the external provider, so arbitrary coordinates cannot be saved.
+        if (request.pointIds() == null || request.pointIds().stream().anyMatch(java.util.Objects::isNull)) return null;
+        Map<Long, ApiController.PointContent> contents = new HashMap<>();
+        if (request.pointContents() != null) for (var c : request.pointContents()) {
+            if (c != null && c.pointId() != null) contents.put(c.pointId(), c);
+        }
+        return request.pointIds().stream().map(id -> {
+            var content = contents.get(id);
+            return new ApiController.RoutePoi("AMAP", String.format("T%09d", id),
+                content == null ? null : content.description(), content == null ? null : content.imageUrl());
+        }).toList();
+    }
+
     private void validateRoute(long publisher, ApiController.RouteRequest request) {
         validateRoute(publisher, request, false);
     }
@@ -412,10 +486,18 @@ public class ProjectService {
                 || request.title().length() > 120
                 || (request.coverUrl() != null && (request.coverUrl().length() > 500 || !validImageUrl(request.coverUrl())))
                 || (request.recommendedMinutes() != null && request.recommendedMinutes() <= 0)
-                || request.pointIds() == null || request.pointIds().size() < 2
-                || request.pointIds().size() > 100
-                || new HashSet<>(request.pointIds()).size() != request.pointIds().size()
-                || request.pointIds().stream().anyMatch(java.util.Objects::isNull)) throw bad("请填写标题、合法图片地址、正数时长及2到100个不重复点位；介绍最多5000字");
+                || selectedPois(request) == null || selectedPois(request).size() < 2
+                || selectedPois(request).size() > 100) throw bad("请填写标题、合法图片地址、正数时长及2到100个不重复点位；介绍最多5000字");
+        var pointKeys = new HashSet<String>();
+        for (var point : selectedPois(request)) {
+            if (point == null || point.provider() == null || point.poiId() == null
+                    || !point.provider().matches("AMAP|LEGACY")
+                    || !point.poiId().matches("[A-Za-z0-9-]{1,80}")
+                    || !pointKeys.add(point.provider() + ":" + point.poiId())
+                    || (point.description() != null && point.description().length() > 2000)
+                    || (point.imageUrl() != null && (point.imageUrl().length() > 500 || !validImageUrl(point.imageUrl()))))
+                throw bad("点位不能重复，介绍最多2000字，图片需为合法地址");
+        }
         String kind = request.routeKind() == null ? "NORMAL" : request.routeKind();
         if (!kind.equals("NORMAL") && !kind.equals("OFFICIAL_EVENT")) throw bad("路线类型无效");
         int bonus = rewardPoints(request);
@@ -437,11 +519,6 @@ public class ProjectService {
                 Integer.class, publisher);
             if (official == null || official == 0) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "需要管理员或官方人员角色");
         }
-        for (Long pointId : request.pointIds()) {
-            Integer count = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM map_point WHERE point_id=? AND point_status='ACTIVE'", Integer.class, pointId);
-            if (count == null || count == 0) throw bad("点位不存在或已停用: " + pointId);
-        }
         List<Long> keywords = request.keywordIds() == null ? List.of() : request.keywordIds();
         if (keywords.size() > 20 || keywords.stream().anyMatch(java.util.Objects::isNull)
                 || new HashSet<>(keywords).size() != keywords.size()) throw bad("标签不能重复且最多20个");
@@ -450,25 +527,35 @@ public class ProjectService {
                 "SELECT COUNT(*) FROM keyword WHERE keyword_id=? AND is_active=1", Integer.class, keywordId);
             if (count == null || count == 0) throw bad("标签不存在或已停用: " + keywordId);
         }
-        List<ApiController.PointContent> contents = request.pointContents() == null ? List.of() : request.pointContents();
-        if (contents.size() > request.pointIds().size()) throw bad("点位配图不能多于路线点位数");
-        var seen = new HashSet<Long>();
-        for (var content : contents) {
-            if (content == null || content.pointId() == null || !request.pointIds().contains(content.pointId())
-                    || !seen.add(content.pointId()) || (content.description() != null && content.description().length() > 2000)
-                    || (content.imageUrl() != null && (content.imageUrl().length() > 500 || !validImageUrl(content.imageUrl()))))
-                throw bad("点位介绍最多2000字，图片需为合法地址，且点位不能重复或属于其他路线");
-        }
     }
 
-    private void saveRouteRelations(long id, ApiController.RouteRequest request) {
-        Map<Long, ApiController.PointContent> contents = new HashMap<>();
-        if (request.pointContents() != null) request.pointContents().forEach(c -> contents.put(c.pointId(), c));
-        for (int i = 0; i < request.pointIds().size(); i++) {
-            long pointId = request.pointIds().get(i);
-            var content = contents.get(pointId);
-            jdbc.update("INSERT INTO route_point(route_id,sequence_no,point_id,description,image_url) VALUES(?,?,?,?,?)",
-                id, i + 1, pointId, content == null ? null : content.description(), content == null ? null : content.imageUrl());
+    private void saveRouteRelations(long id, ApiController.RouteRequest request, Map<String, Map<String, Object>> prior) {
+        var points = selectedPois(request);
+        for (int i = 0; i < points.size(); i++) {
+            var point = points.get(i);
+            if (isBlocked(point.provider(), point.poiId())) throw bad("该点位已被管理员停用");
+            var snapshot = prior.get(point.provider() + ":" + point.poiId());
+            if (snapshot == null) {
+                if ("AMAP".equals(point.provider())) snapshot = amap.resolve(point.poiId());
+                else {
+                    var published = jdbc.queryForList("""
+                        SELECT rp.point_name AS pointName,rp.longitude,rp.latitude,
+                               rp.address_text AS addressText,rp.coordinate_system AS coordinateSystem
+                        FROM route_point rp JOIN `route` r ON r.route_id=rp.route_id
+                        WHERE rp.provider='LEGACY' AND rp.poi_id=? AND r.route_status='PUBLISHED'
+                        ORDER BY r.published_at DESC,rp.route_id DESC LIMIT 1
+                        """, point.poiId());
+                    if (published.isEmpty()) throw bad("历史点位不存在或不再公开");
+                    snapshot = published.get(0);
+                }
+            }
+            jdbc.update("""
+                INSERT INTO route_point(route_id,sequence_no,provider,poi_id,point_name,longitude,
+                    latitude,address_text,coordinate_system,description,image_url)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                """, id, i + 1, point.provider(), point.poiId(), snapshot.get("pointName"),
+                snapshot.get("longitude"), snapshot.get("latitude"), snapshot.get("addressText"),
+                snapshot.get("coordinateSystem"), point.description(), point.imageUrl());
         }
         if (request.keywordIds() != null) for (Long keywordId : request.keywordIds())
             jdbc.update("INSERT INTO route_keyword(route_id,keyword_id) VALUES(?,?)", id, keywordId);
@@ -502,10 +589,13 @@ public class ProjectService {
             request.availableFrom() == null ? null : Timestamp.valueOf(request.availableFrom()),
             request.availableUntil() == null ? null : Timestamp.valueOf(request.availableUntil()),
             rewardPoints(request), id);
+        Map<String, Map<String, Object>> prior = new HashMap<>();
+        for (var p : routes.points(id)) prior.put(p.get("provider") + ":" + p.get("poiId"), p);
         jdbc.update("DELETE FROM route_point WHERE route_id=?", id);
         jdbc.update("DELETE FROM route_keyword WHERE route_id=?", id);
-        saveRouteRelations(id, request);
+        saveRouteRelations(id, request, prior);
         if (!preserveBounty) reserveBounty(id, publisher, request);
+        if (previews != null) previews.scheduleAfterCommit(id);
     }
 
     @Transactional
@@ -529,6 +619,7 @@ public class ProjectService {
                 published_at=CASE WHEN ?='PUBLISHED' THEN NOW() ELSE NULL END WHERE route_id=?
             """, approve ? "PUBLISHED" : "REJECTED", userId(admin),
             approve ? "PUBLISHED" : "REJECTED", routeId);
+        if (approve && previews != null) previews.scheduleAfterCommit(routeId);
     }
 
     @Transactional
@@ -623,11 +714,15 @@ public class ProjectService {
             jdbc.queryForObject("SELECT user_id FROM app_user WHERE user_id=? FOR UPDATE",Long.class,userId);
         long checkinId;
         try {
-            checkinId = insert("INSERT INTO route_checkin(user_id,route_id,note,point_ids_snapshot) VALUES(?,?,?,(SELECT JSON_ARRAYAGG(point_id) FROM route_point WHERE route_id=?))",
-                userId, routeId, note, routeId);
+            checkinId = insert("INSERT INTO route_checkin(user_id,route_id,note) VALUES(?,?,?)",
+                userId, routeId, note);
         } catch (DuplicateKeyException ex) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "这条路线已经打卡");
         }
+        jdbc.update("""
+            INSERT INTO checkin_poi(checkin_id,provider,poi_id,point_name)
+            SELECT ?,provider,poi_id,point_name FROM route_point WHERE route_id=?
+            """, checkinId, routeId);
         if ("OFFICIAL_EVENT".equals(route.get("route_kind")) && publisher != userId) {
             int points = ((Number) route.get("checkin_bonus_points")).intValue();
             if (points > 0) {
@@ -795,12 +890,22 @@ public class ProjectService {
                 GROUP BY u.user_id,u.nickname ORDER BY score DESC,u.user_id LIMIT 20
                 """);
             case "points" -> jdbc.queryForList("""
-                SELECT p.point_id AS pointId,p.point_name AS pointName,
-                       COUNT(c.checkin_id) AS score
-                FROM map_point p LEFT JOIN route_checkin c
-                  ON JSON_CONTAINS(c.point_ids_snapshot,JSON_ARRAY(p.point_id))
-                WHERE p.point_status='ACTIVE'
-                GROUP BY p.point_id,p.point_name ORDER BY score DESC,p.point_id LIMIT 20
+                SELECT places.provider,places.poi_id AS poiId,places.point_name AS pointName,
+                       COALESCE(popularity.score,0) AS score
+                FROM (
+                  SELECT provider,poi_id,MAX(point_name) AS point_name FROM (
+                    SELECT provider,poi_id,point_name FROM route_point
+                    UNION ALL
+                    SELECT provider,poi_id,point_name FROM checkin_poi
+                  ) known_places GROUP BY provider,poi_id
+                ) places
+                LEFT JOIN (
+                  SELECT provider,poi_id,COUNT(*) AS score FROM checkin_poi GROUP BY provider,poi_id
+                ) popularity ON popularity.provider=places.provider AND popularity.poi_id=places.poi_id
+                LEFT JOIN poi_moderation moderation
+                  ON moderation.provider=places.provider AND moderation.poi_id=places.poi_id
+                WHERE COALESCE(moderation.is_blocked,0)=0
+                ORDER BY score DESC,places.provider,places.poi_id LIMIT 20
                 """);
             default -> throw bad("排行类型需为 routes、users 或 points");
         };

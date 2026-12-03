@@ -5,10 +5,12 @@ import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.util.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.web.server.ResponseStatusException;
 
 @SpringBootTest(properties="app.rewards.scheduling-enabled=false")
@@ -16,6 +18,8 @@ import org.springframework.web.server.ResponseStatusException;
 class RouteEditingAndStatisticsTests {
     @Autowired ProjectService service;
     @Autowired JdbcTemplate jdbc;
+    @MockitoBean AmapPoiService amap;
+    @BeforeEach void stubPois() { TestPois.stub(amap); }
 
     String user() {
         String name = "edit_" + UUID.randomUUID().toString().replace("-", "").substring(0,16);
@@ -23,7 +27,7 @@ class RouteEditingAndStatisticsTests {
         return name;
     }
     long point(String user, String name) {
-        return service.createMapPoint(user, new ApiController.MapPointRequest(name,116.39,39.98,null));
+        return TestPois.newPoint();
     }
     ApiController.RouteRequest request(String title, List<Long> points, List<ApiController.PointContent> contents, Long version) {
         return new ApiController.RouteRequest(title,"介绍",null,"NORMAL",60,null,null,0,points,List.of(),contents,version);
@@ -53,8 +57,8 @@ class RouteEditingAndStatisticsTests {
         assertEquals("已修改",service.routeDetail(id).get("title"));
         assertEquals(true,service.interaction(id,other).get("checkedIn"));
         var popularity=service.rankings("points");
-        assertEquals(1,((Number)popularity.stream().filter(p -> ((Number)p.get("pointId")).longValue()==p1).findFirst().orElseThrow().get("score")).intValue());
-        assertEquals(0,((Number)popularity.stream().filter(p -> ((Number)p.get("pointId")).longValue()==p3).findFirst().orElseThrow().get("score")).intValue());
+        assertEquals(1,((Number)popularity.stream().filter(p -> String.format("T%09d",p1).equals(p.get("poiId"))).findFirst().orElseThrow().get("score")).intValue());
+        assertEquals(0,((Number)popularity.stream().filter(p -> String.format("T%09d",p3).equals(p.get("poiId"))).findFirst().orElseThrow().get("score")).intValue());
         // A second route reusing the same map point has independent text and image.
         long reused=service.createRoute(author,request("另一条",List.of(p3,p2),null,null));
         var reusedFirst=((List<Map<String,Object>>)service.reviewDetail(reused).get("points")).get(0);

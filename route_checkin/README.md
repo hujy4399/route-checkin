@@ -1,6 +1,6 @@
 # 城市路线打卡后端
 
-Java 17、Spring Boot 4.0、MyBatis、MySQL 8.0、Flyway。数据库设计见上级目录的《路线打卡.md》。
+Java 17、Spring Boot 4.0、MyBatis、MySQL 8.0、Flyway。数据库设计见上级目录的《路线打卡.md》。V10 起地点来自高德 POI，不再维护本地 `map_point` 目录。
 
 ## 启动
 
@@ -14,15 +14,35 @@ Java 17、Spring Boot 4.0、MyBatis、MySQL 8.0、Flyway。数据库设计见上
    .\mvnw.cmd spring-boot:run
    ```
 
-   启动时 Flyway 顺序执行 V1～V9；V3 加入角色和积分规则。已有管理员后，之后启动不再需要 `APP_ADMIN_USERNAME` 和 `APP_ADMIN_PASSWORD`。不要把密码写入仓库、截图或分享终端历史。
+   启动时 Flyway 顺序执行 V1～V10；V10 迁移已选点位和历史打卡点位后移除 `map_point`。已有管理员后，之后启动不再需要 `APP_ADMIN_USERNAME` 和 `APP_ADMIN_PASSWORD`。不要把密码写入仓库、截图或分享终端历史。
 
 3. 打开 `http://localhost:8080/` 使用前端；`GET http://localhost:8080/hello` 可检查服务。网页登录改为Cookie会话，刷新后自动恢复。API工具先获取CSRF令牌，再调用登录接口并保留Cookie；写请求需携带CSRF请求头。首次管理员由上一步环境变量创建。普通用户注册后状态为 `PENDING`，管理员审核通过才能认证。
 
-## 路线列表排序和分页
+## 申请并配置高德地图 Key
 
-首页支持最新发布、收藏最多、打卡最多和时长最短。支持首页、末页、指定页跳转，以及每页9、18或36条。更改排序、搜索条件或每页条数会回到第一页；筛选总数和总页数与数据条件一致。
+1. 登录[高德开放平台控制台](https://console.amap.com/)，进入“应用管理”，创建应用。
+2. 在应用中添加服务平台为“Web端（JS API）”的 Key，记录 **Key** 和 **安全密钥 securityJsCode**。再添加服务平台为“Web 服务”的 Key，记录它的 **Key**。这是两个不同平台的 Key，不能互换。参见[JS API 准备](https://lbs.amap.com/api/javascript-api-v2/prerequisites)和[Web 服务创建 Key](https://lbs.amap.com/api/webservice/create-project-and-key)。
+3. 启动前在同一个 PowerShell 窗口设置环境变量：
 
-`GET /api/route-page?sort=newest&page=0&size=9&q=公园&keyword=散步`返回`content,totalElements,totalPages,page,size,sort`。支持的排序值是`newest,favorites,checkins,duration`；接口页码从0开始，界面从1开始。页码超过最后一页会回到最后有效页，空结果显示0/0页。原`GET /api/routes`数组接口保留兼容现有列表查询。
+   ```powershell
+   $env:AMAP_JS_KEY="你的 Web端（JS API）Key"
+   $env:AMAP_JS_SECURITY_CODE="对应的 securityJsCode"
+   $env:AMAP_WEB_KEY="你的 Web 服务 Key"
+   $env:DB_PASSWORD="你的 MySQL 密码"
+   .\mvnw.cmd spring-boot:run
+   ```
+
+   不要把这些值写入仓库。浏览器只会拿到 JS Key；安全密钥由应用的 `/_AMapService` 代理附加，Web 服务 Key 只用于后端搜索与核验。正式部署时还应按控制台要求设置 Key 的使用限制。
+
+路线地图预览也使用同一个 Web 服务 Key，无需额外申请。创建或编辑路线后，服务会在后台生成带地图底图、点位和连线的 PNG，保存于 `uploads/route-previews`；首页只加载该图片，不逐卡初始化高德地图。服务启动时会逐条补生成已发布路线的预览图，旧路线的 WGS84 坐标会先转换为高德坐标。补图期间卡片暂不显示预览，生成后刷新页面即可看到；失败时查看服务日志中的高德错误码。请保留上传目录，避免重启后重复请求高德。
+
+升级已有数据库前先做备份。V10 会把已选点位复制进 `route_point`，把历史打卡点位复制进 `checkin_poi`，然后删除 `map_point`。`poi_moderation` 只记录管理员停用的 POI ID，不保存完整地点目录。旧点位标记为 `LEGACY`，原路线仍可显示；旧点位不会自动匹配高德 POI，因此它和新选的同名高德地点不会自动合并为同一个搜索结果。
+
+## 路线列表排序与滚动加载
+
+首页支持最新发布、收藏最多、打卡最多和时长最短。推荐路线和搜索结果会在滚动到列表底部附近时自动追加下一批，每批请求9条；加载失败时可点击底部提示重试。更改搜索、标签或排序后从第一批重新加载。
+
+`GET /api/route-page?sort=newest&page=0&size=9&q=公园&keyword=散步`返回`content,totalElements,totalPages,page,size,sort`。支持的排序值是`newest,favorites,checkins,duration`；接口页码从0开始，供滚动加载使用。原`GET /api/routes`数组接口保留兼容现有列表查询。
 
 ## 本轮新增
 
@@ -37,7 +57,7 @@ Java 17、Spring Boot 4.0、MyBatis、MySQL 8.0、Flyway。数据库设计见上
 
 前端位于 `src/main/resources/static/`，由同一个 Spring Boot 服务提供，无须安装 Node 或配置跨域。页面覆盖路线搜索、详情、点赞收藏与打卡、地图点位、路线发布、积分商城、三个榜单、个人路线与订单，以及管理员审核和商城管理。前端提交的数据直接调用下述 `/api` 接口，空数据时显示空状态。
 
-先以管理员账号登录，添加标签与商品，审核注册用户。用户添加至少两个地图点后可发布路线；审核通过才出现在首页。地图选点使用本地 Leaflet 脚本和 OpenStreetMap 在线底图，无法联网时可直接填写经纬度。登录密码不存入浏览器存储；会话默认8小时无操作后过期，退出或重启服务器后需重新登录；本地开发请使用 `localhost`，正式部署应启用 HTTPS。
+先以管理员账号登录，添加标签与商品，审核注册用户。用户可从高德搜索结果、地图上的地点标签或已有路线点位标记选择至少两个不同点位后发布路线；审核通过才出现在首页。点位图片和描述属于当前路线。地图功能需要网络和上述高德 Key。登录密码不存入浏览器存储；会话默认8小时无操作后过期，退出或重启服务器后需重新登录；本地开发请使用 `localhost`，正式部署应启用 HTTPS。
 
 ## 接口
 
@@ -56,8 +76,9 @@ Java 17、Spring Boot 4.0、MyBatis、MySQL 8.0、Flyway。数据库设计见上
 | 统计 | `GET /admin/statistics?from=2026-12-01&to=2026-12-02` | 含结束日，最多366天，默认近30天，仅管理员 |
 | 统计 | `GET /admin/reports/statistics.docx?from=2026-12-01&to=2026-12-02` | 导出同范围汇总、趋势图和数据表 |
 | 审核 | `GET /admin/routes/{id}` | 管理员查看包含未发布路线的完整资料、点位和标签 |
-| 目录 | `GET /map-points`、`GET /keywords` | 可选点位和标签 |
-| 点位 | `POST /map-points` | 登录用户添加地图点 |
+| 地图 | `GET /map/config`、`GET /pois/used?west=...&east=...&south=...&north=...`、`GET /pois/search?q=...`、`GET /pois/{poiId}` | 地图配置、视野内已发布路线点位、主动地点搜索、地图地标详情校验 |
+| 地点路线 | `GET /pois/{poiId}/routes?provider=AMAP` | 已发布的途经路线 |
+| 标签 | `GET /keywords` | 可选标签 |
 | 路线 | `GET /routes?keyword=散步&q=公园&page=0&size=20` | 已发布路线列表，按标签和文本筛选 |
 | 路线 | `GET /routes/{id}` | 详情、点位和标签 |
 | 路线 | `POST /routes` | 发布待审核路线 |
@@ -89,7 +110,10 @@ Java 17、Spring Boot 4.0、MyBatis、MySQL 8.0、Flyway。数据库设计见上
   "routeKind": "NORMAL",
   "recommendedMinutes": 60,
   "checkinBonusPoints": 0,
-  "pointIds": [1, 2, 3],
+  "points": [
+    {"provider":"AMAP","poiId":"B000000001","description":"入口处集合","imageUrl":null},
+    {"provider":"AMAP","poiId":"B000000002","description":null,"imageUrl":null}
+  ],
   "keywordIds": [1]
 }
 ```
@@ -109,7 +133,7 @@ Java 17、Spring Boot 4.0、MyBatis、MySQL 8.0、Flyway。数据库设计见上
 
 执行 `.\mvnw.cmd test` 需要 MySQL 运行且当前终端设有 `DB_PASSWORD`，因为默认的上下文测试会启动应用并执行 Flyway。数据库连接和迁移应先于接口演示验证。
 
-路线创建和编辑支持额外字段：`pointContents: [{"pointId":1,"description":"点位说明","imageUrl":"https://example.com/point.jpg"}]`，均可选。图文属于路线与点位的联系，不会修改共享点位的基本资料。编辑时还需提交`expectedVersion`；管理员审核可带`version`，防止查看旧内容后误审核。
+路线创建和编辑通过 `points` 按顺序传入点位来源与 ID，并可附上该路线专属的描述和图片。高德点位按 ID 查询高德详情；地图上已有的历史点位可复用已发布路线的点位快照。不接受任意名称或坐标。编辑时还需提交 `expectedVersion`；管理员审核可带 `version`，防止查看旧内容后误审核。
 
 ## V7积分与登录调整
 

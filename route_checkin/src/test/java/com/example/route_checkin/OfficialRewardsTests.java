@@ -4,17 +4,21 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.time.LocalDateTime;
 import java.util.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @SpringBootTest(properties="app.rewards.scheduling-enabled=false")
 @Transactional
 class OfficialRewardsTests {
     @Autowired ProjectService service;
     @Autowired JdbcTemplate jdbc;
+    @MockitoBean AmapPoiService amap;
+    @BeforeEach void stubPois() { TestPois.stub(amap); }
     String user(boolean admin) {
         String name="reward_"+UUID.randomUUID().toString().replace("-","").substring(0,12);
         jdbc.update("INSERT INTO app_user(username,password_hash,nickname,account_status) VALUES(?,'test',?,'ACTIVE')",name,name);
@@ -27,8 +31,7 @@ class OfficialRewardsTests {
     @Test
     void onlyOfficialCheckinsMintPointsWithoutDebitingPublisher() {
         String admin=user(true),viewer=user(false);
-        var points=List.of(service.createMapPoint(admin,new ApiController.MapPointRequest("A",116.39,39.98,null)),
-            service.createMapPoint(admin,new ApiController.MapPointRequest("B",116.4,39.99,null)));
+        var points=List.of(TestPois.newPoint(), TestPois.newPoint());
         assertEquals(true,service.me(admin).get("platformRewardsUnlimited"));
         assertEquals(0,service.balance(service.userId(admin)));
         long normal=service.createRoute(admin,request("NORMAL",points,0,null,null));
@@ -51,8 +54,7 @@ class OfficialRewardsTests {
     @Test
     void ordinaryUsersCannotCreateRewardingRoutesAndEventsRespectTime() {
         String admin=user(true),viewer=user(false);
-        var points=List.of(service.createMapPoint(admin,new ApiController.MapPointRequest("A",116.39,39.98,null)),
-            service.createMapPoint(admin,new ApiController.MapPointRequest("B",116.4,39.99,null)));
+        var points=List.of(TestPois.newPoint(), TestPois.newPoint());
         assertThrows(ResponseStatusException.class,()->service.createRoute(viewer,request("NORMAL",points,100,null,null)));
         assertThrows(ResponseStatusException.class,()->service.createRoute(viewer,request("OFFICIAL_EVENT",points,100,LocalDateTime.now(),LocalDateTime.now().plusDays(1))));
         long future=service.createRoute(admin,request("OFFICIAL_EVENT",points,100,LocalDateTime.now().plusDays(1),LocalDateTime.now().plusDays(2)));

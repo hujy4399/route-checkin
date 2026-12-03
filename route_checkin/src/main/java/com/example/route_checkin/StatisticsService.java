@@ -39,10 +39,10 @@ final class StatisticsService {
             WHERE redeemed_at>=? AND redeemed_at<? AND order_status<>'CANCELLED'
             """, Long.class, a, b));
         var pointPopularity = jdbc.queryForList("""
-            SELECT p.point_id AS pointId,p.point_name AS name,COUNT(c.checkin_id) AS total
-            FROM map_point p JOIN route_checkin c ON JSON_CONTAINS(c.point_ids_snapshot,JSON_ARRAY(p.point_id))
+            SELECT cp.provider,cp.poi_id AS poiId,MAX(cp.point_name) AS name,COUNT(*) AS total
+            FROM checkin_poi cp JOIN route_checkin c ON c.checkin_id=cp.checkin_id
             WHERE c.checked_in_at>=? AND c.checked_in_at<?
-            GROUP BY p.point_id,p.point_name ORDER BY total DESC,p.point_id LIMIT 10
+            GROUP BY cp.provider,cp.poi_id ORDER BY total DESC,cp.provider,cp.poi_id LIMIT 10
             """, a, b);
         var routePopularity = jdbc.queryForList("""
             SELECT r.route_id AS routeId,r.title AS name,COUNT(c.checkin_id) AS total

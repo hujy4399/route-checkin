@@ -40,11 +40,15 @@ public class SecurityConfig {
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/", "/index.html", "/styles.css", "/app.js",
-                    "/vendor/leaflet/**", "/maps.js", "/favicon.svg", "/hello", "/error").permitAll()
+                    "/assets/home/**",
+                    "/vendor/leaflet/**", "/maps.js", "/favicon.svg", "/hello", "/error",
+                    "/_AMapService/**").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/auth/csrf").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/routes", "/api/route-page", "/api/routes/*",
-                    "/media/*", "/api/products", "/api/map-points", "/api/keywords", "/api/rankings/**").permitAll()
+                    "/api/routes/*/preview-map",
+                    "/media/*", "/api/products", "/api/map/config", "/api/pois/**",
+                    "/api/keywords", "/api/rankings/**").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/keywords").hasRole("ADMIN")
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")
                 .anyRequest().authenticated())

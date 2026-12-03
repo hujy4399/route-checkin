@@ -33,24 +33,34 @@ public class ApiController {
                                LocalDateTime availableUntil, Integer checkinBonusPoints,
                                List<Long> pointIds, List<Long> keywordIds,
                                List<PointContent> pointContents, Long expectedVersion,
-                               Integer rewardTotalSlots, LocalDateTime rewardDeadline) {
+                               Integer rewardTotalSlots, LocalDateTime rewardDeadline,
+                               List<RoutePoi> points) {
         public RouteRequest(String title, String description, String coverUrl, String routeKind,
                             Integer recommendedMinutes, LocalDateTime availableFrom,
                             LocalDateTime availableUntil, Integer checkinBonusPoints,
                             List<Long> pointIds, List<Long> keywordIds) {
             this(title, description, coverUrl, routeKind, recommendedMinutes, availableFrom,
-                availableUntil, checkinBonusPoints, pointIds, keywordIds, null, null, null, null);
+                availableUntil, checkinBonusPoints, pointIds, keywordIds, null, null, null, null, null);
         }
         public RouteRequest(String title, String description, String coverUrl, String routeKind,
                             Integer recommendedMinutes, LocalDateTime availableFrom,
                             LocalDateTime availableUntil, Integer checkinBonusPoints,
                             List<Long> pointIds, List<Long> keywordIds, List<PointContent> pointContents, Long expectedVersion) {
             this(title, description, coverUrl, routeKind, recommendedMinutes, availableFrom,
-                availableUntil, checkinBonusPoints, pointIds, keywordIds, pointContents, expectedVersion, null, null);
+                availableUntil, checkinBonusPoints, pointIds, keywordIds, pointContents, expectedVersion, null, null, null);
+        }
+        public RouteRequest(String title, String description, String coverUrl, String routeKind,
+                            Integer recommendedMinutes, LocalDateTime availableFrom,
+                            LocalDateTime availableUntil, Integer checkinBonusPoints,
+                            List<Long> pointIds, List<Long> keywordIds, List<PointContent> pointContents,
+                            Long expectedVersion, Integer rewardTotalSlots, LocalDateTime rewardDeadline) {
+            this(title, description, coverUrl, routeKind, recommendedMinutes, availableFrom,
+                availableUntil, checkinBonusPoints, pointIds, keywordIds, pointContents,
+                expectedVersion, rewardTotalSlots, rewardDeadline, null);
         }
     }
+    public record RoutePoi(String provider, String poiId, String description, String imageUrl) {}
     public record PointContent(Long pointId, String description, String imageUrl) {}
-    public record MapPointRequest(String name, Double longitude, Double latitude, String address) {}
     public record ProductRequest(String name, String description, Integer pointsPrice, Integer stock) {}
     public record QuantityRequest(Integer quantity) {}
     public record NoteRequest(String note) {}
@@ -151,15 +161,26 @@ public class ApiController {
         service.closeRoute(id, auth.getName());
     }
 
-    @GetMapping("/map-points")
-    public List<Map<String, Object>> mapPoints() {
-        return service.mapPoints();
+    @GetMapping("/map/config")
+    public Map<String, Object> mapConfig() { return service.mapConfig(); }
+
+    @GetMapping("/pois/search")
+    public List<Map<String, Object>> searchPois(@RequestParam String q,
+            @RequestParam(required = false) String city) { return service.searchPois(q, city); }
+
+    @GetMapping("/pois/{poiId}")
+    public Map<String, Object> poi(@PathVariable String poiId) { return service.poi(poiId); }
+
+    @GetMapping("/pois/used")
+    public List<Map<String, Object>> usedPois(@RequestParam double west, @RequestParam double east,
+            @RequestParam double south, @RequestParam double north) {
+        return service.usedPois(west, east, south, north);
     }
 
-    @PostMapping("/map-points")
-    @ResponseStatus(HttpStatus.CREATED)
-    public Map<String, Object> createMapPoint(Authentication auth, @RequestBody MapPointRequest request) {
-        return Map.of("pointId", service.createMapPoint(auth.getName(), request));
+    @GetMapping("/pois/{poiId}/routes")
+    public List<Map<String, Object>> routesByPoi(@PathVariable String poiId,
+            @RequestParam(defaultValue = "AMAP") String provider) {
+        return service.routesByPoi(provider, poiId);
     }
 
     @GetMapping("/keywords")
@@ -171,19 +192,20 @@ public class ApiController {
 
     @GetMapping("/admin/keywords")
     public List<Map<String, Object>> adminKeywords() { return service.adminKeywords(); }
-
     @GetMapping("/admin/map-points")
     public List<Map<String, Object>> adminMapPoints() { return service.adminMapPoints(); }
+
 
     @PatchMapping("/admin/keywords/{id}/status")
     public void keywordStatus(@PathVariable long id, @RequestBody ActiveRequest request) {
         service.setKeywordActive(id, request.active());
     }
-
-    @PatchMapping("/admin/map-points/{id}/status")
-    public void mapPointStatus(@PathVariable long id, @RequestBody ActiveRequest request) {
-        service.setMapPointActive(id, request.active());
+    @PatchMapping("/admin/map-points/{provider}/{poiId}/status")
+    public void mapPointStatus(@PathVariable String provider, @PathVariable String poiId,
+                               @RequestBody ActiveRequest request) {
+        service.setMapPointActive(provider, poiId, request.active());
     }
+
 
     @PostMapping("/admin/keywords")
     @ResponseStatus(HttpStatus.CREATED)

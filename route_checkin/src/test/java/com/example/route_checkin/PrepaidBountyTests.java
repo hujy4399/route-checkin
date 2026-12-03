@@ -5,15 +5,19 @@ import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @SpringBootTest(properties="app.rewards.scheduling-enabled=false")
 class PrepaidBountyTests {
     @Autowired ProjectService service;
     @Autowired JdbcTemplate jdbc;
+    @MockitoBean AmapPoiService amap;
+    @BeforeEach void stubPois() { TestPois.stub(amap); }
 
     final class Fixture implements AutoCloseable {
         final String owner, a, b, c;
@@ -24,8 +28,7 @@ class PrepaidBountyTests {
         Fixture() {
             owner=user();a=user();b=user();c=user();ownerId=service.userId(owner);
             users=new Object[]{ownerId,service.userId(a),service.userId(b),service.userId(c)};
-            points=List.of(service.createMapPoint(owner,new ApiController.MapPointRequest("起点",116.39,39.98,null)),
-                service.createMapPoint(owner,new ApiController.MapPointRequest("终点",116.4,39.99,null)));
+            points=List.of(TestPois.newPoint(), TestPois.newPoint());
             service.grantPoints(ownerId,100,"测试初始余额");
         }
         String user() {
@@ -43,11 +46,11 @@ class PrepaidBountyTests {
         void expire(long route) { jdbc.update("UPDATE `route` SET reward_deadline=DATE_SUB(NOW(),INTERVAL 1 SECOND) WHERE route_id=?",route); }
         @Override public void close() {
             jdbc.update("DELETE FROM point_ledger WHERE user_id IN (?,?,?,?)",users);
+            jdbc.update("DELETE FROM checkin_poi WHERE checkin_id IN (SELECT checkin_id FROM route_checkin WHERE user_id IN (?,?,?,?))",users);
             jdbc.update("DELETE FROM route_checkin WHERE user_id IN (?,?,?,?)",users);
             jdbc.update("DELETE FROM route_keyword WHERE route_id IN (SELECT route_id FROM `route` WHERE publisher_id=?)",ownerId);
             jdbc.update("DELETE FROM route_point WHERE route_id IN (SELECT route_id FROM `route` WHERE publisher_id=?)",ownerId);
             jdbc.update("DELETE FROM `route` WHERE publisher_id=?",ownerId);
-            jdbc.update("DELETE FROM map_point WHERE created_by=?",ownerId);
             jdbc.update("DELETE FROM user_role WHERE user_id IN (?,?,?,?)",users);
             jdbc.update("DELETE FROM app_user WHERE user_id IN (?,?,?,?)",users);
         }
