@@ -61,7 +61,7 @@ public class ApiController {
     }
     public record RoutePoi(String provider, String poiId, String description, String imageUrl) {}
     public record PointContent(Long pointId, String description, String imageUrl) {}
-    public record ProductRequest(String name, String description, Integer pointsPrice, Integer stock) {}
+    public record ProductRequest(String name, String description, Integer pointsPrice, Integer stock, String imageUrl) { public ProductRequest(String name,String description,Integer pointsPrice,Integer stock){this(name,description,pointsPrice,stock,null);} }
     public record QuantityRequest(Integer quantity) {}
     public record NoteRequest(String note) {}
     public record RoleRequest(String role) {}

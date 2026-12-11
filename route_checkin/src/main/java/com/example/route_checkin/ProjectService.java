@@ -801,10 +801,11 @@ public class ProjectService {
         if (request.name() == null || request.name().isBlank()
                 || request.pointsPrice() == null || request.pointsPrice() <= 0
                 || request.stock() == null || request.stock() < 0) throw bad("商品名称、正数价格和非负库存必填");
+        if(request.imageUrl()!=null && (request.imageUrl().length()>500 || !validImageUrl(request.imageUrl()))) throw bad("图片地址不合法");
         return insert("""
-            INSERT INTO reward_product(product_name,description,points_price,stock_quantity,product_status)
-            VALUES(?,?,?,?,'ON_SALE')
-            """, request.name(), request.description(), request.pointsPrice(), request.stock());
+            INSERT INTO reward_product(product_name,description,points_price,stock_quantity,image_url,product_status)
+            VALUES(?,?,?,?,?,'ON_SALE')
+            """, request.name(), request.description(), request.pointsPrice(), request.stock(), request.imageUrl());
     }
 
     @Transactional
