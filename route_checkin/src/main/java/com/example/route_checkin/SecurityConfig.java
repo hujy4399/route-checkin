@@ -34,7 +34,7 @@ import org.springframework.security.web.SecurityFilterChain;
 public class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityContextRepository contexts,
-                                            CsrfTokenRepository csrfTokens, UserDetailsService users) throws Exception {
+                                            CsrfTokenRepository csrfTokens, UserDetailsService users, JdbcTemplate jdbc) throws Exception {
         http.csrf(csrf -> csrf.csrfTokenRepository(csrfTokens).csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler()))
             .securityContext(context -> context.securityContextRepository(contexts))
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
@@ -57,7 +57,8 @@ public class SecurityConfig {
                     error instanceof org.springframework.security.web.csrf.CsrfException ? "页面验证已过期，请刷新后重试" : "当前账号没有操作权限")))
             .logout(logout -> logout.logoutUrl("/api/auth/logout").deleteCookies("JSESSIONID")
                 .logoutSuccessHandler((req, res, auth) -> res.setStatus(204)))
-            .addFilterBefore(new AccountSessionFilter(users), AuthorizationFilter.class);
+            .addFilterBefore(new AccountSessionFilter(users), AuthorizationFilter.class)
+            .addFilterBefore(new AuditFilter(jdbc), AuthorizationFilter.class);
         return http.build();
     }
 

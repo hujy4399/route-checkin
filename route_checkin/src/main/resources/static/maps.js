@@ -113,11 +113,13 @@ window.CityMaps = (() => {
     const scheduleSearch = () => { clearTimeout(searchTimer); searchTimer = setTimeout(search, 450); };
     const scheduleUsed = () => { clearTimeout(markerTimer); markerTimer = setTimeout(loadUsed, 300); };
     const onKeyDown = event => {
+      if (event.key === 'Enter') { event.preventDefault(); search(); }
       if (event.key === 'Escape') closeResults();
       if (event.key === 'ArrowDown') { const first = box.querySelector('button'); if (first) { event.preventDefault(); first.focus(); } }
     };
     const onOutside = event => { if (!input.parentElement.parentElement.contains(event.target)) closeResults(); };
     input.addEventListener('input', scheduleSearch);
+    input.addEventListener('city-search', search);
     input.addEventListener('focus', scheduleSearch);
     input.addEventListener('keydown', onKeyDown);
     document.addEventListener('click', onOutside);
@@ -128,6 +130,7 @@ window.CityMaps = (() => {
       stopped = true; ++searchVersion; ++markerVersion; ++hotspotVersion;
       clearTimeout(searchTimer); clearTimeout(markerTimer);
       input.removeEventListener('input', scheduleSearch);
+      input.removeEventListener('city-search', search);
       input.removeEventListener('focus', scheduleSearch);
       input.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('click', onOutside);
@@ -159,7 +162,7 @@ window.CityMaps = (() => {
         overlays.push(marker);
       });
       if (overlays.length) map.setFitView(overlays, false, [40, 40, 40, 40], 15);
-      if (coords.length < 2) { status('选择至少两个点位后预览路线。'); return; }
+      if (coords.length < 2) { status('选择至少两个点位，按顺序排列'); return; }
       const guide = new AMap.Polyline({ map, path: coords, strokeColor: '#698078', strokeStyle: 'dashed', strokeWeight: 3 });
       overlays.push(guide); status('正在规划步行道路；虚线表示点位顺序。');
       timer = setTimeout(async () => {

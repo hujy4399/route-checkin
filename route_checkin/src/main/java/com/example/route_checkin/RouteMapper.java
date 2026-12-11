@@ -28,8 +28,7 @@ public interface RouteMapper {
                       WHERE rk.route_id = r.route_id AND k.keyword_name = #{keyword})
         </if>
         <if test="q != null and q != ''">
-          AND (r.title LIKE CONCAT('%', #{q}, '%')
-               OR r.description LIKE CONCAT('%', #{q}, '%'))
+          AND MATCH(r.title,r.description) AGAINST(#{q} IN NATURAL LANGUAGE MODE)
         </if>
         <choose>
           <when test="sort == 'favorites'">ORDER BY favoriteCount DESC, r.published_at DESC, r.route_id DESC</when>
@@ -57,8 +56,7 @@ public interface RouteMapper {
                       WHERE rk.route_id = r.route_id AND k.keyword_name = #{keyword})
         </if>
         <if test="q != null and q != ''">
-          AND (r.title LIKE CONCAT('%', #{q}, '%')
-               OR r.description LIKE CONCAT('%', #{q}, '%'))
+          AND MATCH(r.title,r.description) AGAINST(#{q} IN NATURAL LANGUAGE MODE)
         </if>
         </script>
         """)

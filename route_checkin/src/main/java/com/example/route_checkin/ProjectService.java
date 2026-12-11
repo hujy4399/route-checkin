@@ -134,13 +134,16 @@ public class ProjectService {
         long pages = total / size + (total % size == 0 ? 0 : 1);
         int actualPage = total == 0 ? 0 : (int) Math.min(page, pages - 1);
         var content = routes.listPublished(keyword, q, size, (long) actualPage * size, sort);
-        if (!content.isEmpty() && previews != null) {
+        if (!content.isEmpty()) {
             content = content.stream().map(route -> {
                 Map<String, Object> card = new HashMap<>(route);
                 long routeId = ((Number) route.get("routeId")).longValue();
-                long version = ((Number) route.get("version")).longValue();
-                String previewUrl = previews.urlIfReady(routeId, version);
-                if (previewUrl != null) card.put("previewUrl", previewUrl);
+                card.put("keywords", routes.keywords(routeId));
+                if (previews != null) {
+                    long version = ((Number) route.get("version")).longValue();
+                    String previewUrl = previews.urlIfReady(routeId, version);
+                    if (previewUrl != null) card.put("previewUrl", previewUrl);
+                }
                 return card;
             }).toList();
         }
@@ -345,7 +348,7 @@ public class ProjectService {
 
     public List<Map<String, Object>> adminProducts() {
         return jdbc.queryForList("""
-            SELECT product_id AS productId,product_name AS productName,
+            SELECT product_id AS productId,product_name AS productName,image_url AS imageUrl,
                    points_price AS pointsPrice,stock_quantity AS stockQuantity,
                    product_status AS productStatus
             FROM reward_product ORDER BY product_id DESC LIMIT 100
@@ -750,7 +753,7 @@ public class ProjectService {
 
     public List<Map<String, Object>> products() {
         return jdbc.queryForList("""
-            SELECT product_id AS productId,product_name AS productName,description,
+            SELECT product_id AS productId,product_name AS productName,image_url AS imageUrl,description,
                    points_price AS pointsPrice,stock_quantity AS stockQuantity
             FROM reward_product WHERE product_status='ON_SALE'
             ORDER BY points_price,product_id
@@ -759,7 +762,7 @@ public class ProjectService {
 
     public List<Map<String, Object>> myOrders(String username) {
         return jdbc.queryForList("""
-            SELECT o.redemption_id AS redemptionId,p.product_name AS productName,
+            SELECT o.redemption_id AS redemptionId,p.product_name AS productName,image_url AS imageUrl,
                    o.quantity,o.unit_points_snapshot AS unitPoints,o.order_status AS orderStatus,
                    o.pickup_code AS pickupCode,o.redeemed_at AS redeemedAt
             FROM redemption_order o JOIN reward_product p ON p.product_id=o.product_id

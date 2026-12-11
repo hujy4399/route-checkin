@@ -11,7 +11,7 @@
   <script defer src="/maps.js"></script>
   <script defer src="/app.js"></script>
 </head>
-<body class="home-view">
+<body class="home-view auth-screen">
   <a class="skip-link" href="#main-content">跳到主要内容</a>
   <div class="shell">
     <button id="nav-trigger" class="nav-trigger" type="button" aria-label="展开导航栏" aria-controls="side-nav" aria-expanded="false"><span></span><span></span><span></span></button>
@@ -43,20 +43,19 @@
         <span class="top-location"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/></svg><strong>北京</strong><span class="top-location-divider">/</span> 城市漫游 · 路线探索</span>
         <div class="top-actions">
           <span id="balance-pill" class="balance-pill hidden"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m12 7 5 5-5 5-5-5 5-5Z"/></svg><b>0</b> 积分</span>
-          <button id="notifications-button" class="top-icon-button" type="button" aria-label="查看通知" title="通知"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg></button>
-          <button id="account-button" class="account-button" type="button">登录 / 注册</button>
+          <div class="account-menu-wrap"><button id="account-button" class="account-button" type="button" aria-expanded="false" aria-controls="account-menu">登录 / 注册</button><div id="account-menu" class="account-dropdown" hidden><button type="button" data-account="switch">切换账户</button><button type="button" data-account="logout">退出账户</button></div></div>
         </div>
       </header>
       <main id="main-content">
         <section id="hero" class="hero" aria-label="北京城市路线首页">
           <div class="hero-slide-track" aria-hidden="true">
             <div class="hero-slide"><img src="/assets/home/temple-night.jpg" alt="" fetchpriority="high"></div>
-            <div class="hero-slide"><img src="/assets/home/autumn-canopy.jpg" alt="" loading="lazy"></div>
-            <div class="hero-slide"><img src="/assets/home/beijing-skyline.jpg" alt="" loading="lazy"></div>
+            <div class="hero-slide"><img src="/assets/home/temple-night.jpg" alt="" loading="lazy"></div>
+            <div class="hero-slide"><img src="/assets/home/temple-night.jpg" alt="" loading="lazy"></div>
           </div>
           <div class="hero-shade" aria-hidden="true"></div>
           <div class="hero-center">
-            <p class="hero-kicker">城迹 · CITY TRAILS</p>
+            <p class="hero-kicker">每一次出发，都有新的风景</p>
             <form id="hero-search" class="hero-search" role="search">
               <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
               <input name="q" aria-label="搜索城市路线" placeholder="搜索路线名称、沿途风景或玩法" autocomplete="off">
@@ -89,18 +88,18 @@
     <button class="admin-only hidden" data-view="admin">管理</button>
   </nav>
 
-  <dialog id="auth-dialog" class="modal auth-modal">
+  <div class="login-landscape"><div class="login-caption"><h1>在城市里，<br>遇见沿途的风景</h1></div></div>
+  <dialog id="auth-dialog" class="modal auth-modal" open>
+    <div class="login-brand"><span class="brand-mark" aria-hidden="true">城迹</span><strong>城市路线打卡</strong></div>
     <button class="modal-close" data-close="auth-dialog" aria-label="关闭">×</button>
     <h2 id="auth-heading">登录城迹</h2>
-    <p class="modal-intro">登录后可发布路线、收藏和打卡。</p>
     <div class="auth-switch"><button id="login-tab" class="selected" type="button">登录</button><button id="register-tab" type="button">注册</button></div>
     <form id="auth-form">
-      <label>用户名<input name="username" autocomplete="username" required minlength="3" maxlength="50" pattern="[A-Za-z0-9_]{3,50}" aria-describedby="username-help"><small id="username-help" class="help">3～50位字母、数字或下划线</small></label>
+      <label>用户名<input name="username" autocomplete="username" required minlength="3" maxlength="50" pattern="[A-Za-z0-9_]{3,50}"></label>
       <label id="nickname-field" class="hidden">昵称<input name="nickname" autocomplete="nickname" maxlength="50"></label>
       <label>密码<input id="auth-password" name="password" type="password" autocomplete="current-password" required maxlength="72"></label><button type="button" class="text-button password-toggle" data-action="toggle-password" aria-pressed="false">显示密码</button><label id="confirm-password-field" class="hidden">确认密码<input name="confirmPassword" type="password" autocomplete="new-password" maxlength="72" disabled></label>
       <button class="primary-button full" id="auth-submit" type="submit">登录</button>
     </form>
-    <p class="fine-print">新账号需管理员审核后才能登录。刷新页面会自动恢复登录；退出登录或会话过期后需重新登录。网页不会保存你的密码。</p>
   </dialog>
 
   <dialog id="checkin-dialog" class="modal">

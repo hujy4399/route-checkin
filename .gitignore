@@ -1,0 +1,7 @@
+# Office temporary lock files
+~$*
+# Local credentials and runtime files
+.env
+.env.*
+!.env.example
+*.log
