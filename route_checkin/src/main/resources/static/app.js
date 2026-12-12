@@ -99,7 +99,7 @@
   const iconPaths = {"route": "<path d=\"M5 19h5a4 4 0 0 0 0-8H9a4 4 0 0 1 0-8h10\"/><circle cx=\"5\" cy=\"19\" r=\"2\"/><circle cx=\"19\" cy=\"3\" r=\"2\"/>", "pin": "<path d=\"M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z\"/><circle cx=\"12\" cy=\"10\" r=\"2.5\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "bag": "<path d=\"M5 7h14l1 14H4L5 7Z\"/><path d=\"M8 8V6a4 4 0 0 1 8 0v2\"/>", "rank": "<path d=\"M4 21V11h5v10M9 21V4h6v17M15 21V8h5v13\"/>", "book": "<path d=\"M12 5c-3-2-6-2-10-1v15c4-1 7-1 10 1 3-2 6-2 10-1V4c-4-1-7-1-10 1Zm0 0v15\"/>", "chart": "<path d=\"M4 3v17h17M8 15l4-5 4 2 5-7\"/>", "settings": "<circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"m9 3-1 3-3 1-2 3 2 2-1 3 3 2 2 3h4l2-3 3-1 2-3-2-2 1-3-3-2-2-3H9Z\"/>", "search": "<circle cx=\"10.5\" cy=\"10.5\" r=\"6.5\"/><path d=\"m16 16 5 5\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/>", "heart": "<path d=\"M20 5c-3-3-6-1-8 1-2-2-5-4-8-1-5 5 3 11 8 15 5-4 13-10 8-15Z\"/>", "check": "<path d=\"m5 12 4 4L19 6\"/>", "arrow": "<path d=\"M4 12h16m-6-6 6 6-6 6\"/>", "coin": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"m12 7 5 5-5 5-5-5 5-5Z\"/>"};
   iconPaths.star = '<path d="m12 2.8 2.85 5.78 6.38.93-4.62 4.5 1.1 6.35L12 17.36l-5.71 3 1.1-6.35-4.62-4.5 6.38-.93L12 2.8Z"/>';
   const icon = name => `<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name] || iconPaths.route}</svg>`;
-  const heading = (kicker, title, description = '', count = '') => `<div class="section-heading"><div><h2>${h(title)}</h2>${description ? `<p>${h(description)}</p>` : ''}</div>${count !== '' ? `<span class="count-label">${h(count)}</span>` : ''}</div>`;
+  const heading = (kicker, title, description = '', count = '') => `<div class="section-heading"><div><h2>${h(title)}</h2></div>${count !== '' ? `<span class="count-label">${h(count)}</span>` : ''}</div>`;
   const empty = (title, detail = '') => `<div class="empty"><span class="empty-icon">${icon('route')}</span><strong>${h(title)}</strong><p>${h(detail)}</p></div>`;
   const button = (label, action, id, cls = 'mini-button') => `<button class="${cls}" type="button" data-action="${action}" data-id="${Number(id)}">${h(label)}</button>`;
 
@@ -224,6 +224,7 @@
   }
 
   async function navigate(view) {
+    if(view==='statistics'){view='admin';adminTab='reports';}
     if (!state.me) { syncAccount(); stopSlideshow(); return; }
     if (['admin', 'statistics'].includes(view) && !state.me?.roles?.includes('ADMIN')) return;
     routeObserver?.disconnect(); routeObserver = null; ++routeRequest;
@@ -530,8 +531,8 @@
   document.addEventListener('click',e=>{const filter=e.target.closest('[data-shop-availability]');if(filter){shopAvailability=filter.dataset.shopAvailability;shopPage=0;document.querySelectorAll('[data-shop-availability]').forEach(el=>el.setAttribute('aria-pressed',String(el===filter)));renderShopCards();return;}const b=e.target.closest('[data-shop-page]');if(b){shopPage=Number(b.dataset.shopPage);renderShopCards();}});
   document.addEventListener('submit',e=>{if(e.target.id==='shop-page-form'){e.preventDefault();shopPage=Number(e.target.elements.page.value)-1;renderShopCards();}});
   const redeemDialog=document.createElement('dialog');redeemDialog.id='redeem-dialog';redeemDialog.className='modal redeem-dialog';document.body.append(redeemDialog);
-  function openRedemption(p){redeemProduct=p;const max=Math.min(Number(p.stockQuantity),Math.floor(Number(state.me.pointsBalance)/Number(p.pointsPrice)),100,Math.floor(2147483647/Number(p.pointsPrice)));redeemDialog.innerHTML=`<button type="button" class="modal-close" data-close="redeem-dialog" aria-label="关闭">×</button><h2>兑换商品</h2>${safeImage(p.imageUrl)?`<img class="redeem-image" src="${h(safeImage(p.imageUrl))}" alt="${h(p.productName)}">`:''}<h3>${h(p.productName)}</h3><p class="redeem-price">${num(p.pointsPrice)} 积分 / 件</p><p class="redeem-availability">剩余 ${num(p.stockQuantity)} 件</p><form id="redeem-form"><label for="redeem-quantity">兑换数量</label><div class="quantity-control"><button type="button" data-quantity-step="-1" aria-label="减少数量">−</button><input id="redeem-quantity" name="quantity" type="number" min="1" max="${Math.max(1,max)}" step="1" value="1" required><button type="button" data-quantity-step="1" aria-label="增加数量">+</button></div><p id="redeem-total"></p><p id="redeem-error" role="alert"></p><button id="redeem-confirm" class="primary-button full" ${max<1?'disabled':''}>确认兑换</button></form>`;redeemDialog.dataset.max=max;updateRedemption();redeemDialog.showModal();}
-  function updateRedemption(){const f=document.querySelector('#redeem-form');if(!f)return;const q=Number(f.elements.quantity.value),max=Number(redeemDialog.dataset.max);const valid=Number.isInteger(q)&&q>=1&&q<=max;f.querySelector('[data-quantity-step="-1"]').disabled=q<=1;f.querySelector('[data-quantity-step="1"]').disabled=q>=max||max<1;document.querySelector('#redeem-total').textContent=`合计 ${num(Number.isFinite(q)&&q>0?q*redeemProduct.pointsPrice:0)} 积分`;document.querySelector('#redeem-confirm').disabled=!valid;document.querySelector('#redeem-error').textContent=max<1?'积分不足或商品已兑完':!valid?`请输入1至${max}的整数`:'';}
+  function openRedemption(p){redeemProduct=p;const max=Math.min(Number(p.stockQuantity),Math.floor(Number(state.me.pointsBalance)/Number(p.pointsPrice)),100,Math.floor(2147483647/Number(p.pointsPrice)));redeemDialog.setAttribute('aria-labelledby','redeem-product-title');redeemDialog.innerHTML=`<button type="button" class="modal-close" data-close="redeem-dialog" aria-label="关闭">×</button><div class="order-product-row"><span class="order-label">商品信息</span><div class="order-thumbnail">${safeImage(p.imageUrl)?`<img src="${h(safeImage(p.imageUrl))}" alt="${h(p.productName)}" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span class="order-no-image" hidden>${icon('bag')}</span>`:`<span class="order-no-image">${icon('bag')}</span>`}</div><div class="redeem-product-info"><h2 id="redeem-product-title">${h(p.productName)}</h2>${p.description?`<p class="redeem-description">${h(p.description)}</p>`:''}<p class="redeem-price"><span>单价</span> ${num(p.pointsPrice)} 积分</p></div></div><form id="redeem-form"><div class="redeem-quantity-row"><label class="order-label" for="redeem-quantity">兑换数量</label><div class="quantity-control"><button type="button" data-quantity-step="-1" aria-label="减少数量">−</button><input id="redeem-quantity" name="quantity" type="number" min="1" max="${Math.max(1,max)}" step="1" value="1" required><button type="button" data-quantity-step="1" aria-label="增加数量">+</button></div><span class="redeem-availability">库存：${num(p.stockQuantity)}</span></div><div class="redeem-total-row"><span class="order-label">积分消耗</span><p id="redeem-total"></p></div><p id="redeem-error" role="alert"></p><div class="redeem-footer"><button class="subtle-button" type="button" data-close="redeem-dialog">取消</button><button id="redeem-confirm" class="primary-button" ${max<1?'disabled':''}>确认下单</button></div></form>`;redeemDialog.dataset.max=max;updateRedemption();redeemDialog.showModal();}
+  function updateRedemption(){const f=document.querySelector('#redeem-form');if(!f)return;const q=Number(f.elements.quantity.value),max=Number(redeemDialog.dataset.max);const valid=Number.isInteger(q)&&q>=1&&q<=max;f.querySelector('[data-quantity-step="-1"]').disabled=q<=1;f.querySelector('[data-quantity-step="1"]').disabled=q>=max||max<1;document.querySelector('#redeem-total').textContent=`${num(Number.isFinite(q)&&q>0?q*redeemProduct.pointsPrice:0)} 积分`;document.querySelector('#redeem-confirm').disabled=!valid;document.querySelector('#redeem-error').textContent=max<1?'积分不足或商品已兑完':!valid?`请输入1至${max}的整数`:'';}
   document.addEventListener('input',e=>{if(e.target.id==='redeem-quantity')updateRedemption();});
   document.addEventListener('change',e=>{if(e.target.id==='shop-sort'){shopSort=e.target.value;shopPage=0;renderShopCards();}});
   document.addEventListener('click',e=>{const b=e.target.closest('[data-quantity-step]');if(!b)return;const i=document.querySelector('#redeem-quantity'),max=Number(redeemDialog.dataset.max);i.value=Math.max(1,Math.min(max,Number(i.value||1)+Number(b.dataset.quantityStep)));updateRedemption();});
@@ -568,7 +569,7 @@
   }
 
   function renderStatsCharts() {
-    if (!statsData || state.view !== 'statistics') return;
+    if (!statsData || state.view !== 'admin' || !document.querySelector('#trend-graphic')) return;
     const labels = { users: '新增用户', routes: '新增路线', checkins: '打卡次数', orders: '兑换订单' };
     document.querySelector('#trend-title').textContent = labels[statsMetric] + '趋势';
     document.querySelector('#trend-graphic').innerHTML = trendChart(statsData.daily, statsMetric, labels[statsMetric]);
@@ -578,10 +579,10 @@
     if (!state.me?.roles?.includes('ADMIN')) return;
     const params = new URLSearchParams(); if (statsFrom) params.set('from', statsFrom); if (statsTo) params.set('to', statsTo);
     const result = await api('/admin/statistics?' + params);
-    if (state.view !== 'statistics') return;
+    if(state.view!=='admin')return;const host=document.querySelector('#admin-statistics');if(!host)return;
     statsData = result; statsFrom = result.from; statsTo = result.to;
     const cards = [['users', '新增用户'], ['routes', '新增路线'], ['checkins', '打卡次数'], ['orders', '兑换订单'], ['redeemedPoints', '未取消订单积分']];
-    root.innerHTML = heading('STATISTICS', '统计分析', '按事件发生日期汇总；开始日和结束日均计入，最多选择366天。') +
+    host.innerHTML =
       `<form id="stats-filter" class="stats-filter panel"><label>开始日期<input name="from" type="date" required value="${h(statsFrom)}"></label><label>结束日期<input name="to" type="date" required value="${h(statsTo)}"></label><button class="primary-button" type="submit">应用筛选</button><button class="subtle-button" type="button" data-action="download-statistics">导出当前统计 Word</button></form>
       <div class="stats-presets">${[7, 30, 90].map(n => `<button class="chip" type="button" data-action="stats-period" data-id="${n}">近${n}天</button>`).join('')}</div>
       <p class="help">当前统计区间：${h(statsFrom)} 至 ${h(statsTo)}。新增路线包含待审核等状态；订单状态按当前状态显示。</p>
@@ -591,7 +592,7 @@
       <div class="two-col stats-charts"><div class="panel"><h3>热门点位 Top 10</h3>${horizontalChart(result.points, '次')}<p class="help">按打卡时的点位快照汇总，不代表GPS实地到访。</p></div><div class="panel"><h3>路线打卡 Top 10</h3>${horizontalChart(result.routes, '次')}</div></div>
       <div class="panel"><h3>区间内兑换订单的当前状态</h3>${horizontalChart(result.orderStates, '单', true)}</div>`;
     renderStatsCharts();
-    renderTools('drill');
+    renderTools('drill',host);
   }
 
   async function downloadStatistics() {
@@ -632,6 +633,7 @@
     renderTools('admin');
     renderBatchTools();
     organizeAdminTabs();
+    if(adminTab==='reports')await renderStatistics();
   }
 
 
@@ -643,9 +645,9 @@
     const board=document.createElement('section');board.className='admin-workspace';board.innerHTML=`<div class="admin-tabbar" role="tablist" aria-label="管理模块">${groups.map(([k,t])=>`<button id="admin-tab-${k}" type="button" data-admin-tab="${k}" role="tab" aria-controls="admin-pane-${k}" aria-selected="${adminTab===k}">${icon(({review:'check',users:'book',commerce:'bag',catalog:'pin',batch:'plus',audit:'search',reports:'chart'})[k])}<span>${t}</span></button>`).join('')}</div>${groups.map(([k])=>`<div class="admin-tabpane" id="admin-pane-${k}" role="tabpanel" aria-labelledby="admin-tab-${k}" ${adminTab===k?'':'hidden'}></div>`).join('')}`;
     for(const panel of panels){const title=panel.querySelector('h3')?.textContent||'';const key=Object.keys(mapping).find(k=>title.startsWith(k));if(key)board.querySelector('#admin-pane-'+mapping[key]).append(panel);}
     const heading=root.querySelector(':scope > .section-heading');root.replaceChildren(...(heading?[heading]:[]),board);
-    board.querySelector('#admin-pane-reports').insertAdjacentHTML('afterbegin','<div class="admin-report-link"><button class="primary-button" data-view="statistics">打开统计分析</button></div>');
+    board.querySelector('#admin-pane-reports').insertAdjacentHTML('afterbegin','<div id="admin-statistics"></div>');
   }
-  document.addEventListener('click',e=>{const b=e.target.closest('[data-admin-tab]');if(!b)return;adminTab=b.dataset.adminTab;document.querySelectorAll('[data-admin-tab]').forEach(t=>t.setAttribute('aria-selected',String(t===b)));document.querySelectorAll('.admin-tabpane').forEach(p=>p.hidden=p.id!=='admin-pane-'+adminTab);});
+  document.addEventListener('click',async e=>{const b=e.target.closest('[data-admin-tab]');if(!b)return;adminTab=b.dataset.adminTab;document.querySelectorAll('[data-admin-tab]').forEach(t=>t.setAttribute('aria-selected',String(t===b)));document.querySelectorAll('.admin-tabpane').forEach(p=>p.hidden=p.id!=='admin-pane-'+adminTab);if(adminTab==='reports'&&!document.querySelector('#stats-filter')){try{await renderStatistics();}catch(err){showError(err);}}});
   function renderBatchTools(){root.insertAdjacentHTML('beforeend',`<section class="panel batch-panel"><h3>批量数据与图片库</h3><div class="two-col">${[['routes','路线'],['products','商品']].map(([key,label])=>`<div><h4>${label}</h4><button type="button" class="subtle-button" data-batch-template="${key}">下载${label}Excel模板</button><form data-batch-import="${key}"><label>Excel文件<input name="file" type="file" accept=".xlsx" required></label><button class="primary-button">导入${label}</button></form><details><summary>${label}图片库</summary><form data-library-upload="${key}"><label>编号命名的图片<input name="files" type="file" accept="image/png,image/jpeg" multiple required></label><button class="subtle-button">上传图片</button></form><button type="button" class="text-button" data-library-view="${key}">查看图片编号</button><div id="library-${key}" class="library-grid"></div></details></div>`).join('')}</div><details><summary>路线地点与标签ID参考</summary><button class="text-button" type="button" data-batch-reference>查看已有地点和标签</button><div id="batch-references"></div></details><p id="batch-status" role="status"></p></section>`);}
   document.addEventListener('submit',async e=>{const f=e.target;if(!f.matches('[data-batch-import],[data-library-upload]'))return;e.preventDefault();const b=f.querySelector('button');b.disabled=true;const box=document.querySelector('#batch-status');let uploaded=0;try{
     if(f.dataset.libraryUpload){const files=[...f.elements.files.files];if(files.length>100)throw Error('一次最多选择100张图片');for(const file of files){const fd=new FormData();fd.append('files',file);const res=await sessionFetch('/api/admin/batch/images?category='+f.dataset.libraryUpload,{method:'POST',body:fd});const d=await res.json();if(!res.ok)throw Error(d.detail||'图片上传失败');uploaded++;box.textContent=`已上传 ${uploaded} / ${files.length} 张`;}}
@@ -656,10 +658,10 @@
     else if(b.dataset.libraryView){const rows=await api('/admin/batch/images?category='+b.dataset.libraryView);document.querySelector('#library-'+b.dataset.libraryView).innerHTML=rows.map(r=>`<figure><img src="${h(safeImage(r.url))}" alt="图片${h(r.code)}"><figcaption>${h(r.code)}</figcaption></figure>`).join('')||empty('暂无图片');}
     else {const d=await api('/admin/batch/references');document.querySelector('#batch-references').innerHTML='<h4>地点ID</h4>'+toolTable(d.pois)+'<h4>标签ID</h4>'+toolTable(d.keywords);}
   }catch(err){toast(err.message,true);}});
-  function renderTools(kind) {
+  function renderTools(kind, target=root) {
     if(!state.me?.roles?.includes('ADMIN')) return;
-    if(kind==='admin') root.insertAdjacentHTML('beforeend', `<section class="panel"><h3>商品数据导入导出</h3><p>支持 Excel（.xlsx）和 XML。导入只新增商品，最多1000行、2MB；整批校验，名称重复时拒绝导入。</p><button data-tool-download="xlsx">导出Excel</button> <button data-tool-download="xml">导出XML</button> <button data-tool-download="template">下载Excel模板</button><form id="tool-import"><label>选择商品文件<input type="file" name="file" accept=".xlsx,.xml" required></label><button>校验并导入</button></form><p id="import-result" role="status"></p></section><section class="panel"><h3>访问与操作审计</h3><form id="audit-filter" class="filter-bar"><label>用户<input name="username"></label><label>方法<select name="method"><option value="">全部</option><option>GET</option><option>POST</option><option>PUT</option><option>DELETE</option></select></label><label>路径<input name="path"></label><label>开始<input type="date" name="from"></label><label>结束<input type="date" name="to"></label><button>查询日志</button></form><div id="audit-results"></div></section>`);
-    else root.insertAdjacentHTML('beforeend', `<section class="panel"><h3>统计钻取与关联明细</h3><p>选择指标后，从年逐级进入月、日和事件记录。兑换记录关联用户与商品，打卡记录关联用户与路线。</p><form id="drill-filter" class="filter-bar"><label>指标<select name="metric"><option value="checkins">打卡</option><option value="users">用户</option><option value="routes">路线</option><option value="orders">兑换订单</option></select></label><label>开始<input type="date" name="from" value="${h(statsFrom)}" required></label><label>结束<input type="date" name="to" value="${h(statsTo)}" required></label><button>开始钻取</button></form><div id="drill-results"></div></section>`);
+    if(kind==='admin') target.insertAdjacentHTML('beforeend', `<section class="panel"><h3>商品数据导入导出</h3><p>支持 Excel（.xlsx）和 XML。导入只新增商品，最多1000行、2MB；整批校验，名称重复时拒绝导入。</p><button data-tool-download="xlsx">导出Excel</button> <button data-tool-download="xml">导出XML</button> <button data-tool-download="template">下载Excel模板</button><form id="tool-import"><label>选择商品文件<input type="file" name="file" accept=".xlsx,.xml" required></label><button>校验并导入</button></form><p id="import-result" role="status"></p></section><section class="panel"><h3>访问与操作审计</h3><form id="audit-filter" class="filter-bar"><label>用户<input name="username"></label><label>方法<select name="method"><option value="">全部</option><option>GET</option><option>POST</option><option>PUT</option><option>DELETE</option></select></label><label>路径<input name="path"></label><label>开始<input type="date" name="from"></label><label>结束<input type="date" name="to"></label><button>查询日志</button></form><div id="audit-results"></div></section>`);
+    else target.insertAdjacentHTML('beforeend', `<section class="panel"><h3>统计钻取与关联明细</h3><p>选择指标后，从年逐级进入月、日和事件记录。兑换记录关联用户与商品，打卡记录关联用户与路线。</p><form id="drill-filter" class="filter-bar"><label>指标<select name="metric"><option value="checkins">打卡</option><option value="users">用户</option><option value="routes">路线</option><option value="orders">兑换订单</option></select></label><label>开始<input type="date" name="from" value="${h(statsFrom)}" required></label><label>结束<input type="date" name="to" value="${h(statsTo)}" required></label><button>开始钻取</button></form><div id="drill-results"></div></section>`);
   }
   let auditQuery=null, drillQuery=null, drillHistory=[];
   const toolColumns={log_id:'日志编号',occurred_at:'时间',username:'用户',method:'方法',request_path:'路径',response_status:'状态码',total:'数量',failed:'失败数',id:'记录编号',name:'关联信息',state:'状态',eventTime:'事件时间',routeId:'路线编号'};
@@ -838,6 +840,7 @@
   document.querySelector('#register-tab').addEventListener('click', () => setAuthMode('register'));
   function setAuthMode(mode) {
     state.authMode = mode;
+    document.querySelector('#auth-form').setAttribute('action',mode==='register'?'/api/auth/register':'/api/auth/login');
     const form = document.querySelector('#auth-form'); formFeedback(form);
     form.elements.nickname.disabled = mode !== 'register';
     form.elements.confirmPassword.disabled = mode !== 'register'; form.elements.confirmPassword.required = mode === 'register';
@@ -853,6 +856,11 @@
     document.querySelector('#auth-submit').textContent = mode === 'login' ? '登录' : '提交注册';
   }
 
+  async function offerBrowserPasswordSave(username,password) {
+    if (!window.isSecureContext || !window.PasswordCredential || !navigator.credentials?.store) return;
+    try { await navigator.credentials.store(new PasswordCredential({id:username,password,name:username})); }
+    catch (_) { /* The browser or user may decline password storage. */ }
+  }
   document.querySelector('#auth-form').addEventListener('submit', async event => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -862,9 +870,11 @@
     try {
       if (state.authMode === 'register') {
         await api('/auth/register', { method: 'POST', body: { username: data.username.trim(), password: data.password, nickname: data.nickname.trim() }, auth: false });
+        await offerBrowserPasswordSave(data.username.trim(),data.password);
         const username = data.username.trim(); form.reset(); setAuthMode('login'); form.elements.username.value = username; formFeedback(form, '注册成功，管理员审核通过后即可登录。', true); toast('注册成功，等待管理员审核后登录');
       } else {
         state.me = await api('/auth/login', { method: 'POST', body: { username: data.username.trim(), password: data.password } });
+        await offerBrowserPasswordSave(data.username.trim(),data.password);
         syncAccount(); await refreshCsrf();
         authDialog.close(); form.reset();
         if (detailDialog.open && activeDetailId) await showDetail(activeDetailId, reviewMode);
