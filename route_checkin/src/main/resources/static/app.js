@@ -215,6 +215,7 @@
     document.body.classList.toggle('auth-screen', !state.me);
     if (!state.me && !authDialog.open) authDialog.show();
     if (state.me && authDialog.open) authDialog.close();
+    refreshReviewCount();
     document.querySelector('#account-button').textContent = state.me ? `${state.me.nickname || state.me.username}` : '登录 / 注册';
     const balance = document.querySelector('#balance-pill');
     balance.classList.toggle('hidden', !state.me);
@@ -224,6 +225,7 @@
   }
 
   async function navigate(view) {
+    if(view==='map')view='rankings';
     if(view==='statistics'){view='admin';adminTab='reports';}
     if (!state.me) { syncAccount(); stopSlideshow(); return; }
     if (['admin', 'statistics'].includes(view) && !state.me?.roles?.includes('ADMIN')) return;
@@ -272,7 +274,7 @@
       ? `<span class="route-card-tags" aria-label="路线标签">${r.keywords.slice(0, 3).map(keyword => `<span>${h(keyword)}</span>`).join('')}${r.keywords.length > 3 ? `<span class="route-card-tag-more">+${r.keywords.length - 3}</span>` : ''}</span>` : '';
     const favorited = state.favoriteRouteIds.has(routeId);
     const description = r.description || `${num(r.recommendedMinutes)} 分钟的城市漫游`;
-    return `<article class="route-card"><div class="route-photo"><button type="button" class="route-photo-open" data-action="detail" data-id="${routeId}" aria-label="查看路线：${h(r.title)}"><img src="${h(cover)}" alt="${h(r.title)}路线摄影封面" loading="lazy">${official}</button><button type="button" class="route-favorite-button${favorited ? ' is-favorited' : ''}" data-action="card-favorite" data-id="${routeId}" aria-label="${favorited ? '取消收藏' : '收藏'}路线：${h(r.title)}" aria-pressed="${favorited}" title="${favorited ? '取消收藏' : '收藏路线'}">${icon('star')}<span class="visually-hidden">${favorited ? '已收藏' : '收藏路线'}</span></button></div><div class="route-body"><button type="button" class="route-title" data-action="detail" data-id="${routeId}" title="${h(r.title)}">${h(r.title)}</button><p class="route-description">${h(description)}</p>${tags}<div class="route-byline"><span>${h(r.publisherNickname || '匿名用户')}</span><span>${icon('clock')}${num(r.recommendedMinutes)} 分钟</span></div><div class="route-meta" aria-label="路线互动数据"><span title="点赞 ${num(r.likeCount)}">${icon('heart')}<b>${num(r.likeCount)}</b></span><span title="收藏 ${num(r.favoriteCount)}">${icon('star')}<b data-card-favorite-count="${routeId}">${num(r.favoriteCount)}</b></span><span title="打卡 ${num(r.checkinCount)}">${icon('check')}<b>${num(r.checkinCount)}</b></span></div></div></article>`;
+    return `<article class="route-card" data-route-open="${routeId}" tabindex="0" aria-label="查看路线：${h(r.title)}"><div class="route-photo"><button type="button" class="route-photo-open" data-action="detail" data-id="${routeId}" aria-label="查看路线：${h(r.title)}"><img src="${h(cover)}" alt="${h(r.title)}路线摄影封面" loading="lazy">${official}</button></div><div class="route-body"><button type="button" class="route-title" data-action="detail" data-id="${routeId}" title="${h(r.title)}">${h(r.title)}</button><p class="route-description">${h(description)}</p>${tags}<div class="route-byline"><span>${h(r.publisherNickname || '匿名用户')}</span><span>${icon('clock')}${num(r.recommendedMinutes)} 分钟</span></div><div class="route-meta route-interaction-buttons" aria-label="路线互动"><button type="button" class="route-like ${state.likedRouteIds?.has(routeId)?'selected':''}" data-action="card-like" data-id="${routeId}" aria-pressed="${!!state.likedRouteIds?.has(routeId)}">${icon('heart')}<span>点赞 ${num(r.likeCount)}</span></button><button type="button" class="route-save ${favorited?'selected':''}" data-action="card-save" data-id="${routeId}" aria-pressed="${favorited}">${icon('star')}<span>收藏 ${num(r.favoriteCount)}</span></button><button type="button" class="route-check ${state.checkedRouteIds?.has(routeId)?'selected':''}" data-action="checkin" data-id="${routeId}" ${state.checkedRouteIds?.has(routeId)?'disabled':''}>${icon('check')}<span>${state.checkedRouteIds?.has(routeId)?'已打卡':checkinLabel(r,false)} ${num(r.checkinCount)}</span></button></div></div></article>`;
   }
 
   function routePageParams(page) {
@@ -332,6 +334,7 @@
     ]);
     if (state.view !== 'routes' || request !== routeRequest) return;
     state.favoriteRouteIds = new Set((interactions?.favorites || []).map(route => Number(route.routeId)));
+    state.likedRouteIds=new Set((interactions?.likes||[]).map(r=>Number(r.routeId)));state.checkedRouteIds=new Set((interactions?.checkins||[]).map(r=>Number(r.routeId)));
     const routes = result.content.map(route => ({
       ...route, isFavorited: state.favoriteRouteIds.has(Number(route.routeId))
     }));
@@ -350,6 +353,10 @@
   document.addEventListener('click', async e => { const b=e.target.closest('[data-page]'); if(b) { try { await renderRoutes(Number(b.dataset.page)); } catch(err) { showError(err); } } });
   document.addEventListener('submit', async e => { if(e.target.id==='route-pagination') { e.preventDefault(); try { await renderRoutes(Number(e.target.elements.page.value)-1); } catch(err) { showError(err); } } });
 
+  function checkinLabel(r,own){if(r.routeKind==='OFFICIAL_EVENT')return '活动打卡';return !own&&Number(r.rewardTotalSlots)>0&&Number(r.rewardEscrowPoints)>=Number(r.checkinBonusPoints)&&new Date(r.rewardDeadline)>new Date()?'悬赏打卡':'普通打卡';}
+  function rewardDetail(r,own){if(r.routeKind==='OFFICIAL_EVENT')return `<section class="route-reward"><div><span>官方活动奖励</span><strong>${num(r.checkinBonusPoints)} <small>积分 / 人</small></strong></div><p>由平台发放${own?'，发布者本人打卡不领取奖励':''}</p></section>`;if(!Number(r.rewardTotalSlots))return '';const eligible=new Date(r.rewardDeadline)>new Date();const left=eligible?Math.max(0,Math.floor(Number(r.rewardEscrowPoints||0)/Math.max(1,Number(r.checkinBonusPoints)))):0;return `<section class="route-reward"><div><span>限量悬赏</span><strong>${num(r.checkinBonusPoints)} <small>积分 / 人</small></strong></div><dl><div><dt>剩余名额</dt><dd>${left} / ${num(r.rewardTotalSlots)}</dd></div><div><dt>截止时间</dt><dd>${h(date(r.rewardDeadline))}</dd></div></dl><p>${own?'发布者本人打卡不占名额、不领取悬赏':left?'按打卡顺序领取，名额用完后仍可普通打卡':'悬赏已结束，仍可普通打卡'}</p></section>`;}
+  document.addEventListener('click',async e=>{const c=e.target.closest('[data-route-open]');if(!c||e.target.closest('button,a,input,select,textarea'))return;try{await showDetail(Number(c.dataset.routeOpen));}catch(err){showError(err);}});
+  document.addEventListener('keydown',async e=>{if(!e.target.matches('[data-route-open]')||!['Enter',' '].includes(e.key))return;e.preventDefault();try{await showDetail(Number(e.target.dataset.routeOpen));}catch(err){showError(err);}});
   async function showDetail(id, admin = false) {
     const r = await api(admin ? `/admin/routes/${id}` : `/routes/${id}`, { auth: admin });
     const interaction = !admin && state.me ? await api(`/routes/${id}/interaction`) : {};
@@ -361,15 +368,15 @@
     document.querySelector('#detail-content').innerHTML = `<div class="detail-cover"><span class="eyebrow">路线 #${Number(r.routeId)}</span><h2>${h(r.title)}</h2></div><div class="detail-inner">
       ${safeImage(r.coverUrl) ? `<img class="detail-image" src="${h(safeImage(r.coverUrl))}" alt="路线图片">` : ''}
       <div class="detail-meta"><span class="pill">${r.routeKind === 'OFFICIAL_EVENT' ? '官方活动' : '普通路线'}</span><span class="pill">${num(r.recommendedMinutes)} 分钟</span>${(r.keywords || []).map(k => `<span class="pill"># ${h(k)}</span>`).join('')}</div>
-      <p class="route-description">${h(r.description || '发布者未填写介绍')}</p><p>发布者：${h(r.publisherNickname || r.publisherId)}${admin ? `（${h(r.publisherUsername)} / #${num(r.publisherId)}）` : ''}</p>
-      <p>${h(bountyDescription(r))}</p>
-      <p>可打卡时间：${h(date(r.availableFrom))} ～ ${h(date(r.availableUntil))}（未设置表示不限）</p>
+      ${r.description?`<section class="route-introduction"><h3>路线介绍</h3><p>${h(r.description)}</p></section>`:''}<div class="route-publisher"><span>发布者</span><strong>${h(r.publisherNickname||r.publisherId)}</strong>${admin?`<small>${h(r.publisherUsername||'')}</small>`:''}</div>
+      ${rewardDetail(r,own)}
+      ${(r.availableFrom||r.availableUntil)?`<div class="route-time"><span>打卡时间</span><strong>${r.availableFrom?h(date(r.availableFrom)):'不限'} — ${r.availableUntil?h(date(r.availableUntil)):'不限'}</strong></div>`:''}
       ${admin ? `<p>状态：${h(status(r.routeStatus))} · 创建：${h(date(r.createdAt))} · 审核：${h(date(r.reviewedAt))}</p>` : `<p>♡ ${num(r.likeCount)} 点赞 · ☆ ${num(r.favoriteCount)} 收藏 · ✓ ${num(r.checkinCount)} 打卡</p>`}
       <h3>路线地图</h3><div id="detail-map" class="map-canvas detail-map"></div><p id="detail-map-status" class="help"></p>
       <h3>沿途点位</h3><div class="timeline">${points.map((p, i) => `<div class="timeline-row"><span class="timeline-dot">${i + 1}</span><div><strong>${i === 0 ? '起点' : i === points.length - 1 ? '终点' : '途经点'} · ${h(p.pointName)}</strong><small>${h(p.addressText || '')} · ${h(p.latitude)}, ${h(p.longitude)}</small>${p.note ? `<p>${h(p.note)}</p>` : ''}${p.stayMinutes != null ? `<small>停留 ${num(p.stayMinutes)} 分钟</small>` : ''}${p.pointDescription || p.description ? `<p class="route-description">${h(p.pointDescription || p.description)}</p>` : ''}${safeImage(p.imageUrl) ? `<img class="point-image" src="${h(safeImage(p.imageUrl))}" alt="${h(p.pointName)} 配图" loading="lazy">` : ''}</div></div>`).join('')}</div>
       <div class="detail-actions">${admin ? (r.routeStatus === 'PENDING' ? button('通过审核', 'route-approve', id, 'primary-button') + button('拒绝', 'route-reject', id, 'danger-button') : '') :
-        `${own ? '<span class="help">这是你发布的路线</span>' : ''}${button(interaction.liked ? '♥ 已点赞 · 取消' : '♡ 点赞', interaction.liked ? 'unlike' : 'like', id, 'subtle-button') + button(interaction.favorited ? '★ 已收藏 · 取消' : '☆ 收藏', interaction.favorited ? 'unfavorite' : 'favorite', id, 'subtle-button')}
-        <button type="button" class="primary-button ${interaction.checkedIn ? 'completed-stamp' : ''}" data-action="checkin" data-id="${id}" ${interaction.checkedIn ? 'disabled' : ''}>${interaction.checkedIn ? '✓ 已打卡' : '完成打卡'}</button>`}</div>
+        `${button(interaction.liked ? '♥ 已点赞 · 取消' : '♡ 点赞', interaction.liked ? 'unlike' : 'like', id, 'subtle-button') + button(interaction.favorited ? '★ 已收藏 · 取消' : '☆ 收藏', interaction.favorited ? 'unfavorite' : 'favorite', id, 'subtle-button')}
+        <button type="button" class="primary-button ${interaction.checkedIn ? 'completed-stamp' : ''}" data-action="checkin" data-id="${id}" ${interaction.checkedIn ? 'disabled' : ''}>${interaction.checkedIn?'✓ 已打卡':checkinLabel(r,own)}</button>`}</div>
       </div>`;
     if (!detailDialog.open) detailDialog.showModal();
     const map = await CityMaps.create('detail-map');
@@ -390,25 +397,23 @@
     toast('点位已加入路线，可填写描述和图片');
   }
 
-  async function showPoiRoutes(p) {
-    const box = document.querySelector('#poi-routes');
-    if (!box) return;
-    box.innerHTML = `<h3>${h(p.pointName)}</h3><p class="help">${h(p.addressText || '')}</p><p class="help">正在查找途经路线…</p>`;
-    try {
-      const routes = await api(`/pois/${encodeURIComponent(p.poiId)}/routes?provider=${encodeURIComponent(p.provider)}`, { auth: false });
-      if (!box.isConnected) return;
-      box.innerHTML = `<h3>${h(p.pointName)}</h3><p class="help">${h(p.addressText || '')}</p>` +
-        (routes.length ? routes.map(r => `<button type="button" class="search-result" data-action="detail" data-id="${Number(r.routeId)}"><strong>${h(r.title)}</strong><small>查看路线</small></button>`).join('') : '<p class="help">暂无经过此点位的已发布路线。</p>');
-    } catch (error) { if (box.isConnected) box.textContent = error.message; }
-  }
-
-  async function renderMap() {
+  let poiSelection=0,poiPhotos=[],poiPhotoIndex=0,rankingMarker=null;
+  const poiGalleryCache=new Map();
+  async function galleryFor(p){const k=(p.provider||'AMAP')+':'+p.poiId;if(!poiGalleryCache.has(k))poiGalleryCache.set(k,await api('/pois/'+encodeURIComponent(p.poiId)+'/gallery?provider='+encodeURIComponent(p.provider||'AMAP'),{auth:false}));return poiGalleryCache.get(k);}
+  function drawPoiPhoto(){const box=document.querySelector('#poi-photo');if(!box||!poiPhotos.length)return;const photo=poiPhotos[poiPhotoIndex];box.innerHTML=`<img src="${h(safeImage(photo.imageUrl))}" alt="点位照片"><div class="poi-photo-caption"><span>${h(photo.author||'')} · ${poiPhotoIndex+1}/${poiPhotos.length}</span>${poiPhotos.length>1?'<div><button type="button" data-poi-photo="-1" aria-label="上一张">‹</button><button type="button" data-poi-photo="1" aria-label="下一张">›</button></div>':''}</div>`;}
+  document.addEventListener('click',e=>{const b=e.target.closest('[data-poi-photo]');if(b){poiPhotoIndex=(poiPhotoIndex+Number(b.dataset.poiPhoto)+poiPhotos.length)%poiPhotos.length;drawPoiPhoto();}});
+  async function showPoiRoutes(p){const box=document.querySelector('#poi-routes');if(!box)return;const version=++poiSelection;box.innerHTML='<p class="help">正在加载点位…</p>';try{const [gallery,routes]=await Promise.all([galleryFor(p),api(`/pois/${encodeURIComponent(p.poiId)}/routes?provider=${encodeURIComponent(p.provider||'AMAP')}`,{auth:false})]);if(version!==poiSelection||!box.isConnected)return;const rows=gallery.entries||[],point=rows[0]||p;poiPhotos=[...new Map(rows.filter(r=>safeImage(r.imageUrl)).map(r=>[r.imageUrl,r])).values()];poiPhotoIndex=0;
+    box.innerHTML=`<div class="poi-detail-heading"><span>点位详情</span><h3>${h(point.pointName||p.pointName)}</h3>${point.addressText?`<p>${h(point.addressText)}</p>`:''}</div>${poiPhotos.length?'<div id="poi-photo" class="poi-photo"></div>':''}${rows.find(r=>r.description)?`<p class="poi-description">${h(rows.find(r=>r.description).description)}</p>`:''}<h4>途经路线 <small>${routes.length}</small></h4>`+(routes.length?routes.map(r=>`<button type="button" class="poi-route-card" data-action="detail" data-id="${Number(r.routeId)}">${safeImage(r.coverUrl)?`<img src="${h(safeImage(r.coverUrl))}" alt="">`:''}<span>${h(r.title)}</span>${icon('arrow')}</button>`).join(''):empty('暂无公开路线'));drawPoiPhoto();
+    if(state.map&&point.longitude!=null){let coord=[Number(point.longitude),Number(point.latitude)];if(point.coordinateSystem==='WGS84')coord=await new Promise(resolve=>AMap.convertFrom(coord,'gps',(status,result)=>resolve(status==='complete'?result.locations[0]:coord)));if(version!==poiSelection)return;state.map.setZoomAndCenter(15,coord);if(rankingMarker)state.map.remove(rankingMarker);rankingMarker=new AMap.Marker({position:coord,map:state.map,title:point.pointName||p.pointName,zIndex:300});}
+    document.querySelectorAll('[data-ranking-point]').forEach(b=>{const r=rankingRows[Number(b.dataset.rankingPoint)];b.closest('.ranking-entry')?.classList.toggle('is-map-selected',r?.poiId===p.poiId&&(r.provider||'AMAP')===(p.provider||'AMAP'));});
+  }catch(err){if(version===poiSelection&&box.isConnected)box.textContent=err.message;}}
+  async function renderMap(target=root) {
     clearMap();
-    if (state.view !== 'map') return;
-    root.innerHTML = heading('MAP POINTS', '发现沿途点位', '地图标记展示已发布路线用过的点位，点击可查看途经路线。') +
-      `<div class="map-layout"><div class="panel"><div class="poi-search"><label>搜索城市或地点<input id="map-search" placeholder="例如：北京 奥林匹克公园" autocomplete="off"></label><div id="map-results" class="search-results" role="listbox" aria-label="地点搜索结果"></div></div><button type="button" class="subtle-button" data-action="locate">使用当前位置</button><div id="map-canvas" class="map-canvas"></div><p class="help">移动或放大地图查看已有路线点位；需要找新地点时可主动搜索。地图 © 高德地图。</p></div><div class="map-sidebar"><div class="panel" id="poi-routes"><h3>途经路线</h3><p class="help">选择一个地图点位查看关联路线。</p></div></div></div>`;
+    if (!['map','rankings'].includes(state.view)) return;
+    target.innerHTML =
+      `<div class="map-layout"><div class="panel"><div class="poi-search"><label>搜索城市或地点<input id="map-search" placeholder="例如：北京 奥林匹克公园" autocomplete="off"></label><div id="map-results" class="search-results" role="listbox" aria-label="地点搜索结果"></div></div><div id="map-canvas" class="map-canvas"></div><p class="help">地图 © 高德地图</p></div><div class="map-sidebar"><div class="panel" id="poi-routes"><h3>途经路线</h3><p class="help">选择地图或榜单中的点位</p></div></div></div>`;
     const map = await CityMaps.create('map-canvas');
-    if (state.view !== 'map') { map?.destroy(); return; }
+    if (!['map','rankings'].includes(state.view)) { map?.destroy(); return; }
     state.map = map;
     stopSearch = CityMaps.bindPlaces('map-search', 'map-results', state.map, showPoiRoutes);
   }
@@ -521,11 +526,11 @@
   let shopQuery='',shopSort='default',shopAvailability='all',shopPage=0,redeemProduct=null;
   async function renderShop() {
     const products=await api('/products',{auth:false});if(state.view!=='shop')return;state.products=products;
-    root.innerHTML=heading('','积分商城')+'<div class="shop-record-entry"><button type="button" class="subtle-button" data-my-orders>兑换记录</button></div>'+`<div class="shop-toolbar"><form id="shop-search"><input name="q" aria-label="搜索商品" placeholder="搜索商品" value="${h(shopQuery)}"><button class="primary-button">搜索</button></form><label>排列方式<select id="shop-sort">${[['default','默认排序'],['priceAsc','积分从低到高'],['priceDesc','积分从高到低'],['stockDesc','库存从多到少'],['stockAsc','库存从少到多']].map(([v,t])=>`<option value="${v}" ${v===shopSort?'selected':''}>${t}</option>`).join('')}</select></label></div><div class="shop-categories" role="group" aria-label="商品筛选">${[['all','全部商品'],['available','可兑换'],['soldout','已兑完']].map(([k,t])=>`<button type="button" data-shop-availability="${k}" aria-pressed="${shopAvailability===k}">${t}</button>`).join('')}</div><div id="shop-products"></div><div id="shop-pagination"></div>`;renderShopCards();
+    root.innerHTML=`<section class="marketplace"><header class="market-header"><h2>积分商城</h2><form id="shop-search" role="search"><input name="q" aria-label="搜索商品" placeholder="搜索商品名称、介绍" value="${h(shopQuery)}"><button type="submit">搜索</button></form><button type="button" class="subtle-button" data-my-orders>兑换记录</button></header><div class="market-filterbar"><div class="shop-categories" role="group" aria-label="商品筛选">${[['all','全部商品'],['available','可兑换'],['soldout','已兑完']].map(([k,t])=>`<button type="button" data-shop-availability="${k}" aria-pressed="${shopAvailability===k}">${t}</button>`).join('')}</div><div class="market-sort"><label>排列方式<select id="shop-sort">${[['default','默认排序'],['priceAsc','积分从低到高'],['priceDesc','积分从高到低'],['stockDesc','库存从多到少'],['stockAsc','库存从少到多']].map(([v,t])=>`<option value="${v}" ${v===shopSort?'selected':''}>${t}</option>`).join('')}</select></label></div></div><div id="shop-products"></div><div id="shop-pagination"></div></section>`;renderShopCards();
   }
   function renderShopCards(){const products=state.products.filter(p=>(shopAvailability==='all'||(shopAvailability==='soldout'?Number(p.stockQuantity)<=0:Number(p.stockQuantity)>0&&Number(p.pointsPrice)<=Number(state.me?.pointsBalance||0)))&&(p.productName+' '+(p.description||'')).toLowerCase().includes(shopQuery.toLowerCase()));const cmp={priceAsc:(a,b)=>a.pointsPrice-b.pointsPrice,priceDesc:(a,b)=>b.pointsPrice-a.pointsPrice,stockDesc:(a,b)=>b.stockQuantity-a.stockQuantity,stockAsc:(a,b)=>a.stockQuantity-b.stockQuantity};if(cmp[shopSort])products.sort((a,b)=>cmp[shopSort](a,b)||a.productId-b.productId);
-    const pageSize=9,total=products.length,totalPages=Math.ceil(total/pageSize);shopPage=Math.max(0,Math.min(shopPage,Math.max(0,totalPages-1)));const visible=products.slice(shopPage*pageSize,(shopPage+1)*pageSize);
-    document.querySelector('#shop-products').innerHTML=products.length?`<div class="card-grid shop-grid">${visible.map((p,i)=>`<article class="product-card"><div class="product-art">${safeImage(p.imageUrl)?`<img src="${h(safeImage(p.imageUrl))}" alt="${h(p.productName)}" loading="lazy">`:['✳','◇','▣','✿'][i%4]}</div><h3>${h(p.productName)}</h3><p class="product-description">${h(p.description||'')}</p><div class="product-foot"><span class="price">${num(p.pointsPrice)} <small>积分</small></span><button type="button" class="primary-button" data-action="redeem" data-id="${Number(p.productId)}" ${p.stockQuantity<=0?'disabled':''}>${p.stockQuantity>0?'兑换':'已兑完'}</button></div></article>`).join('')}</div>`:empty('没有匹配的商品');
+    const pageSize=15,total=products.length,totalPages=Math.ceil(total/pageSize);shopPage=Math.max(0,Math.min(shopPage,Math.max(0,totalPages-1)));const visible=products.slice(shopPage*pageSize,(shopPage+1)*pageSize);
+    document.querySelector('#shop-products').innerHTML=products.length?`<div class="card-grid shop-grid">${visible.map(p=>`<article class="product-card"><button type="button" class="product-art" data-action="redeem" data-id="${Number(p.productId)}" aria-label="查看商品：${h(p.productName)}">${safeImage(p.imageUrl)?`<img src="${h(safeImage(p.imageUrl))}" alt="${h(p.productName)}" loading="lazy" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span class="market-no-image" hidden>${icon('bag')}</span>`:`<span class="market-no-image">${icon('bag')}</span>`}</button><h3><button type="button" data-action="redeem" data-id="${Number(p.productId)}">${h(p.productName)}</button></h3><p class="product-description">${h(p.description||'')}</p><div class="product-foot"><span class="price">${num(p.pointsPrice)} <small>积分</small></span>${p.stockQuantity<=0?'<span class="market-soldout">已兑完</span>':''}</div></article>`).join('')}</div>`:empty('没有匹配的商品');
     document.querySelector('#shop-pagination').innerHTML=`<form id="shop-page-form" class="shop-pagination"><button type="button" data-shop-page="0" ${shopPage===0?'disabled':''}>首页</button><button type="button" data-shop-page="${shopPage-1}" ${shopPage===0?'disabled':''}>上一页</button><span>第 ${totalPages?shopPage+1:0} / ${totalPages} 页</span><button type="button" data-shop-page="${shopPage+1}" ${shopPage+1>=totalPages?'disabled':''}>下一页</button><button type="button" data-shop-page="${totalPages-1}" ${shopPage+1>=totalPages?'disabled':''}>末页</button><label>跳至<input name="page" aria-label="商品页码" type="number" min="1" max="${Math.max(1,totalPages)}" value="${shopPage+1}" required></label><button ${!totalPages?'disabled':''}>跳转</button></form>`;
   }
   document.addEventListener('click',e=>{const filter=e.target.closest('[data-shop-availability]');if(filter){shopAvailability=filter.dataset.shopAvailability;shopPage=0;document.querySelectorAll('[data-shop-availability]').forEach(el=>el.setAttribute('aria-pressed',String(el===filter)));renderShopCards();return;}const b=e.target.closest('[data-shop-page]');if(b){shopPage=Number(b.dataset.shopPage);renderShopCards();}});
@@ -541,11 +546,12 @@
   let rankingTab='points',rankingRows=[],rankingVersion=0;
   const rankingKinds={points:['热门点位榜','pointName','次打卡'],routes:['路线收藏榜','title','次收藏'],users:['用户积分榜','nickname','积分']};
   async function renderRankings(){
-    const version=++rankingVersion;root.innerHTML=heading('','城市榜单')+`<section class="ranking-board" data-ranking-kind="${rankingTab}"><div class="ranking-tabs" role="tablist" aria-label="城市榜单">${Object.entries(rankingKinds).map(([key,v])=>`<button id="rank-tab-${key}" type="button" role="tab" aria-controls="ranking-content" aria-selected="${rankingTab===key}" data-ranking-tab="${key}">${icon(key==='points'?'pin':key==='routes'?'route':'coin')}<span>${h(v[0])}</span></button>`).join('')}</div><div id="ranking-content" role="tabpanel" aria-labelledby="rank-tab-${rankingTab}">正在加载…</div></section>`;
-    try{const rows=await api('/rankings/'+rankingTab,{auth:false});if(version!==rankingVersion||state.view!=='rankings')return;rankingRows=rows;drawRankings();}catch(err){if(version===rankingVersion&&state.view==='rankings')document.querySelector('#ranking-content').innerHTML=empty(err.message);}
+    clearMap();const version=++rankingVersion;root.innerHTML=heading('','城市榜单')+`<section id="ranking-map-host" class="ranking-map-host"></section><section class="ranking-board" data-ranking-kind="${rankingTab}"><div class="ranking-tabs" role="tablist" aria-label="城市榜单">${Object.entries(rankingKinds).map(([key,v])=>`<button id="rank-tab-${key}" type="button" role="tab" aria-controls="ranking-content" aria-selected="${rankingTab===key}" data-ranking-tab="${key}">${icon(key==='points'?'pin':key==='routes'?'route':'coin')}<span>${h(v[0])}</span></button>`).join('')}</div><div id="ranking-content" role="tabpanel" aria-labelledby="rank-tab-${rankingTab}">正在加载…</div></section>`;
+    try{const rows=await api('/rankings/'+rankingTab,{auth:false});if(version!==rankingVersion||state.view!=='rankings')return;rankingRows=rows;await Promise.all(rows.map(async r=>{if(rankingTab!=='points')return;try{const g=await galleryFor(r);r.thumbnail=g.entries?.find(x=>safeImage(x.imageUrl))?.imageUrl;}catch(_){}}));if(version!==rankingVersion||state.view!=='rankings')return;drawRankings();await renderMap(document.querySelector('#ranking-map-host'));}catch(err){if(version===rankingVersion&&state.view==='rankings')document.querySelector('#ranking-content').innerHTML=empty(err.message);}
   }
-  function drawRankings(){const [label,field,unit]=rankingKinds[rankingTab];const max=Math.max(1,...rankingRows.map(r=>Number(r.score)));document.querySelector('#ranking-content').innerHTML=rankingRows.length?`<div class="ranking-column-head"><span>排名</span><span>${rankingTab==='points'?'点位':rankingTab==='routes'?'路线':'用户'}</span><span>${rankingTab==='users'?'积分':'热度'}</span><span></span></div>${rankingRows.map((r,i)=>`<div class="ranking-entry"><div class="ranking-line"><span class="ranking-place place-${i+1}">${String(i+1).padStart(2,'0')}</span><div class="ranking-subject"><strong>${h(r[field])}</strong><div class="ranking-meter" role="img" aria-label="${h(r[field])} ${num(r.score)} ${unit}"><span style="width:${Math.max(0,Number(r.score))/max*100}%"></span></div></div><span class="ranking-value">${num(r.score)}<small>${unit}</small></span>${rankingTab==='routes'?`<button class="subtle-button" data-action="detail" data-id="${Number(r.routeId)}">查看路线</button>`:rankingTab==='points'?`<button class="subtle-button" data-ranking-point="${i}" aria-expanded="false" aria-controls="ranking-links-${i}">关联路线</button>`:'<span></span>'}</div>${rankingTab==='points'?`<div id="ranking-links-${i}" class="ranking-links" hidden></div>`:''}</div>`).join('')}`:empty('榜单暂无数据');}
-  document.addEventListener('click',async e=>{const tab=e.target.closest('[data-ranking-tab]');if(tab){rankingTab=tab.dataset.rankingTab;await renderRankings();return;}const b=e.target.closest('[data-ranking-point]');if(!b)return;const i=Number(b.dataset.rankingPoint),row=rankingRows[i],box=document.querySelector('#ranking-links-'+i);if(!row||!box)return;if(!box.hidden){box.hidden=true;b.setAttribute('aria-expanded','false');return;}box.hidden=false;b.setAttribute('aria-expanded','true');box.textContent='正在加载…';b.disabled=true;try{const routes=await api('/pois/'+encodeURIComponent(row.poiId)+'/routes?provider='+encodeURIComponent(row.provider||'AMAP'),{auth:false});if(!box.isConnected)return;box.innerHTML=routes.length?routes.map(r=>`<button class="ranking-route-link" data-action="detail" data-id="${Number(r.routeId)}"><span>${h(r.title)}</span>${icon('arrow')}</button>`).join(''):empty('暂无公开的关联路线');}catch(err){box.textContent=err.message;}finally{b.disabled=false;}});
+  function drawRankings(){const [label,field,unit]=rankingKinds[rankingTab];const max=Math.max(1,...rankingRows.map(r=>Number(r.score)));document.querySelector('#ranking-content').innerHTML=rankingRows.length?`<div class="ranking-column-head"><span>排名</span><span>${rankingTab==='points'?'点位':rankingTab==='routes'?'路线':'用户'}</span><span>${rankingTab==='users'?'积分':'热度'}</span><span></span></div>${rankingRows.map((r,i)=>`<div class="ranking-entry"><div class="ranking-line"><span class="ranking-place place-${i+1}">${String(i+1).padStart(2,'0')}</span><div class="ranking-subject">${rankingTab==='points'&&safeImage(r.thumbnail)?`<img class="ranking-poi-thumb" src="${h(safeImage(r.thumbnail))}" alt="">`:''}<strong>${h(r[field])}</strong><div class="ranking-meter" role="img" aria-label="${h(r[field])} ${num(r.score)} ${unit}"><span style="width:${Math.max(0,Number(r.score))/max*100}%"></span></div></div><span class="ranking-value">${num(r.score)}<small>${unit}</small></span>${rankingTab==='routes'?`<button class="subtle-button" data-action="detail" data-id="${Number(r.routeId)}">查看路线</button>`:rankingTab==='points'?`<button class="subtle-button" data-ranking-point="${i}" aria-expanded="false" aria-controls="ranking-links-${i}">地图查看</button>`:'<span></span>'}</div>${rankingTab==='points'?`<div id="ranking-links-${i}" class="ranking-links" hidden></div>`:''}</div>`).join('')}`:empty('榜单暂无数据');}
+  document.addEventListener('click',async e=>{const tab=e.target.closest('[data-ranking-tab]');if(tab){rankingTab=tab.dataset.rankingTab;await renderRankings();return;}const b=e.target.closest('[data-ranking-point]');if(!b)return;const row=rankingRows[Number(b.dataset.rankingPoint)];if(!row)return;b.disabled=true;try{await showPoiRoutes(row);document.querySelector('#ranking-map-host')?.scrollIntoView({behavior:reducedMotion.matches?'auto':'smooth',block:'start'});}finally{b.disabled=false;}});
+
 
   function trendChart(rows, key, label) {
     const width = 900, height = 260, left = 45, bottom = 225, span = 830;
@@ -589,7 +595,7 @@
       <div class="stats-summary">${cards.map(([k, label]) => `<div class="stat"><strong>${num(result.summary[k])}</strong><span>${h(label)}</span></div>`).join('')}</div>
       <div class="panel"><div class="chart-heading"><h3 id="trend-title"></h3><label>趋势指标<select id="stats-metric">${cards.slice(0, 4).map(([k, label]) => `<option value="${k}" ${statsMetric === k ? 'selected' : ''}>${h(label)}</option>`).join('')}</select></label></div><div id="trend-graphic"></div>
       <details><summary>查看每日数据明细</summary>${table(['日期', '新增用户', '新增路线', '打卡', '兑换订单'], result.daily.map(d => `<tr><td>${h(d.day)}</td><td>${num(d.users)}</td><td>${num(d.routes)}</td><td>${num(d.checkins)}</td><td>${num(d.orders)}</td></tr>`))}</details></div>
-      <div class="two-col stats-charts"><div class="panel"><h3>热门点位 Top 10</h3>${horizontalChart(result.points, '次')}<p class="help">按打卡时的点位快照汇总，不代表GPS实地到访。</p></div><div class="panel"><h3>路线打卡 Top 10</h3>${horizontalChart(result.routes, '次')}</div></div>
+      <div class="two-col stats-charts"><div class="panel"><h3>热门点位 Top 10</h3>${horizontalChart(result.points, '次')}<p class="help"></p></div><div class="panel"><h3>路线打卡 Top 10</h3>${horizontalChart(result.routes, '次')}</div></div>
       <div class="panel"><h3>区间内兑换订单的当前状态</h3>${horizontalChart(result.orderStates, '单', true)}</div>`;
     renderStatsCharts();
     renderTools('drill',host);
@@ -608,12 +614,12 @@
   let myTab='routes',myFilter='',myQuery='',myPage=0,myData={};
   const myTabs={routes:'我的路线',orders:'兑换记录',favorites:'我的收藏',likes:'点赞记录',checkins:'打卡记录'};
   async function renderMy(){if(!needLogin())return;await refreshMe();const [routes,orders,interactions]=await Promise.all([api('/my/routes'),api('/my/redemptions'),api('/my/interactions')]);if(state.view!=='my')return;myData={routes,orders,...interactions};
-    root.innerHTML=heading('','个人中心')+`<section class="profile-header"><div class="profile-avatar">${h((state.me.nickname||state.me.username).slice(0,1))}</div><div><h2>${h(state.me.nickname||state.me.username)}</h2><span>@${h(state.me.username)}</span></div><div class="profile-balance">${icon('coin')}<strong>${num(state.me.pointsBalance)}</strong><span>积分</span></div></section><section class="personal-board"><div class="personal-tabs" role="tablist">${Object.entries(myTabs).map(([key,title])=>`<button type="button" role="tab" data-my-tab="${key}" aria-selected="${myTab===key}" aria-controls="personal-content">${title}<small>${(myData[key]||[]).length}</small></button>`).join('')}</div><div class="personal-toolbar"><label>状态<select id="my-filter"></select></label><form id="my-search"><input name="q" aria-label="搜索个人记录" value="${h(myQuery)}" placeholder="搜索路线或商品"><button class="subtle-button">搜索</button></form><button class="primary-button" data-view="publish">发布路线</button></div><div id="personal-content" role="tabpanel"></div><div id="my-pagination"></div></section>`;drawMy();
+    root.innerHTML=heading('','个人中心')+`<section class="profile-header"><div class="profile-avatar">${h((state.me.nickname||state.me.username).slice(0,1))}</div><div><h2>${h(state.me.nickname||state.me.username)}</h2><span class="profile-account">登录账号：${h(state.me.username)}</span><div class="profile-roles">${(state.me.roles||[]).map(r=>`<span>${h(({ADMIN:'管理员',OFFICIAL:'官方人员',USER:'普通用户'})[r]||r)}</span>`).join('')}</div></div><div class="profile-balance">${icon('coin')}<strong>${num(state.me.pointsBalance)}</strong><span>积分</span></div></section><section class="personal-board"><div class="personal-tabs" role="tablist">${Object.entries(myTabs).map(([key,title])=>`<button type="button" role="tab" data-my-tab="${key}" aria-selected="${myTab===key}" aria-controls="personal-content">${title}<small>${(myData[key]||[]).length}</small></button>`).join('')}</div><div class="personal-toolbar"><label>状态<select id="my-filter"></select></label><form id="my-search"><input name="q" aria-label="搜索个人记录" value="${h(myQuery)}" placeholder="搜索当前记录"><button class="subtle-button">搜索</button></form><button class="primary-button" data-view="publish">发布路线</button></div><div id="personal-content" role="tabpanel"></div><div id="my-pagination"></div></section>`;drawMy();
   }
   function drawMy(){const rows=myData[myTab]||[],isOrder=myTab==='orders';const filter=document.querySelector('#my-filter');const states=[...new Set(rows.map(r=>isOrder?r.orderStatus:r.routeStatus))];filter.innerHTML='<option value="">全部状态</option>'+states.map(v=>`<option value="${h(v)}" ${myFilter===v?'selected':''}>${h(status(v))}</option>`).join('');if(!states.includes(myFilter))myFilter='';const matched=rows.filter(r=>(!myFilter||(isOrder?r.orderStatus:r.routeStatus)===myFilter)&&String(isOrder?r.productName:r.title).toLowerCase().includes(myQuery.toLowerCase()));const pages=Math.ceil(matched.length/10);myPage=Math.max(0,Math.min(myPage,Math.max(0,pages-1)));const items=matched.slice(myPage*10,(myPage+1)*10);
     document.querySelector('#personal-content').innerHTML=items.length?table([isOrder?'商品 / 订单':'路线',isOrder?'兑换时间':'记录时间','状态',isOrder?'领取信息':'操作'],items.map(r=>{
       const published=r.routeStatus==='PUBLISHED';const actions=isOrder?(r.orderStatus==='PENDING_PICKUP'?button('取消兑换','cancel-order',r.redemptionId):''):((published?button('查看路线','detail',r.routeId):'')+(myTab==='routes'?button('编辑','edit-route',r.routeId)+(published?button('关闭','close-route',r.routeId):''):'')+(myTab==='favorites'?button('取消收藏','unfavorite',r.routeId):myTab==='likes'?button('取消点赞','unlike',r.routeId):''));
-      return `<tr><td><strong>${h(isOrder?r.productName:r.title)}</strong><small>${isOrder?`订单 #${h(r.redemptionId)} · ${num(r.quantity)} 件 · ${num(Number(r.unitPoints)*Number(r.quantity))} 积分`:r.note?h(r.note):''}</small></td><td>${h(date(isOrder?r.redeemedAt:myTab==='routes'?r.createdAt:r.interactedAt))}</td><td><span class="personal-status status-${h(isOrder?r.orderStatus:r.routeStatus)}">${h(status(isOrder?r.orderStatus:r.routeStatus))}</span></td><td>${isOrder&&r.orderStatus==='PENDING_PICKUP'?`<span class="pickup-code">领取码 ${h(r.pickupCode||'待生成')}</span>`:''}<div class="personal-actions">${actions}</div></td></tr>`;
+      return `<tr><td><div class="personal-item"><img src="${h(safeImage(isOrder?r.imageUrl:r.coverUrl)||defaultRouteCover(r))}" alt="" loading="lazy"><div><strong>${h(isOrder?r.productName:r.title)}</strong><small>${isOrder?`订单 #${h(r.redemptionId)} · ${num(r.quantity)} 件 · ${num(Number(r.unitPoints)*Number(r.quantity))} 积分`:''}</small></div></div></td><td>${h(date(isOrder?r.redeemedAt:myTab==='routes'?r.createdAt:r.interactedAt))}</td><td><span class="personal-status status-${h(isOrder?r.orderStatus:r.routeStatus)}">${h(status(isOrder?r.orderStatus:r.routeStatus))}</span></td><td>${isOrder&&r.orderStatus==='PENDING_PICKUP'?`<span class="pickup-code">领取码 ${h(r.pickupCode||'待生成')}</span>`:''}<div class="personal-actions">${actions}</div></td></tr>`;
     })):empty('暂无匹配记录');
     document.querySelector('#my-pagination').innerHTML=`<span>共 ${matched.length} 条</span><button type="button" data-my-page="${myPage-1}" ${myPage===0?'disabled':''}>上一页</button><span>${pages?myPage+1:0} / ${pages}</span><button type="button" data-my-page="${myPage+1}" ${myPage+1>=pages?'disabled':''}>下一页</button>`;
   }
@@ -627,16 +633,21 @@
     const [pendingUsers, pendingRoutes, users, products, orders, labels, points] = await Promise.all(['/admin/users/pending', '/admin/routes/pending', '/admin/users', '/admin/products', '/admin/redemptions', '/admin/keywords', '/admin/map-points'].map(path => api(path)));
     if (state.view !== 'admin') return;
     reviewVersions = Object.fromEntries(pendingRoutes.map(r => [r.routeId, r.version]));
-    root.innerHTML = heading('ADMIN WORKSPACE', '管理中心', '审核、积分和商城运营。') + `<div class="admin-stack"><div class="two-col"><div class="panel"><h3>待审核用户 · ${pendingUsers.length}</h3>${table(['账号 / ID', '昵称 / 状态', '注册时间', '操作'], pendingUsers.map(u => `<tr><td>${h(u.username)} / #${num(u.userId)}</td><td>${h(u.nickname)} · ${h(status(u.accountStatus))}</td><td>${h(date(u.registeredAt))}</td><td>${button('通过', 'user-approve', u.userId)}${button('拒绝', 'user-reject', u.userId)}</td></tr>`))}</div><div class="panel"><h3>待审核路线 · ${pendingRoutes.length}</h3>${table(['路线', '发布者 ID', '操作'], pendingRoutes.map(r => `<tr><td>${h(r.title)}</td><td>${h(r.publisherId)}</td><td>${button('查看完整信息', 'review-detail', r.routeId)}${button('通过', 'route-approve', r.routeId)}${button('拒绝', 'route-reject', r.routeId)}</td></tr>`))}</div></div><div class="admin-actions"><div class="panel"><h3>添加标签</h3><form id="keyword-form" class="inline-form"><label>标签<input name="name" required maxlength="50" placeholder="例如：自然风景"></label><button class="primary-button">添加</button></form></div><div class="panel"><h3>添加商品</h3><form id="product-form" class="form-grid"><label>名称<input name="name" required maxlength="120"></label><label>积分价格<input name="pointsPrice" type="number" min="1" required></label><label>库存<input name="stock" type="number" min="0" required></label><label>描述<input name="description"></label><details class="wide publish-section"><summary>商品配图</summary><label>图片网址<input name="imageUrl" type="url" placeholder="https://..."></label><label>或上传图片（PNG/JPEG，最大5MB）<input name="imageFile" type="file" accept="image/png,image/jpeg"></label></details><button class="primary-button wide">上架商品</button></form></div></div><div class="panel"><h3>用户管理</h3>${table(['ID / 用户', '状态 / 角色 / 时间', '积分与角色'], users.map(u => `<tr><td>#${h(u.userId)} ${h(u.nickname)} <small>(${h(u.username)})</small></td><td>${h(status(u.accountStatus))}<br>${h(u.roleNames)}<br><small>注册 ${h(date(u.registeredAt))}<br>审核 ${h(date(u.reviewedAt))}</small></td><td>${button('发放积分', 'grant-points', u.userId)}${button('授予官方角色', 'grant-official', u.userId)}</td></tr>`))}</div><div class="panel"><h3>商品管理</h3>${table(['商品', '价格 / 库存', '操作'], products.map(p => `<tr><td>${h(p.productName)} <small>(${status(p.productStatus)})</small></td><td>${num(p.pointsPrice)} / ${num(p.stockQuantity)}</td><td>${button('补货', 'restock', p.productId)}${p.productStatus !== 'OFF_SALE' ? button('下架', 'off-sale', p.productId) : ''}</td></tr>`))}</div><div class="panel"><h3>兑换订单</h3>${table(['订单', '用户 / 商品', '状态', '操作'], orders.map(o => `<tr><td>#${h(o.redemptionId)}</td><td>${h(o.nickname)} · ${h(o.productName)} × ${num(o.quantity)}</td><td>${status(o.orderStatus)}</td><td>${o.orderStatus === 'PENDING_PICKUP' ? button('确认发放', 'fulfill', o.redemptionId) : ''}</td></tr>`))}</div><div class="panel"><h3>课程报告</h3><p class="panel-sub">导出路线、用户和点位排行榜 Word 报告。</p><button class="subtle-button" data-action="download-report">下载报告 .docx</button></div></div>`;
+    root.innerHTML = heading('ADMIN WORKSPACE', '管理中心', '审核、积分和商城运营。') + `<div class="admin-stack"><div class="two-col"><div class="panel"><h3>待审核用户 · ${pendingUsers.length}</h3>${table(['账号 / ID', '昵称 / 状态', '注册时间', '操作'], pendingUsers.map(u => `<tr><td>${h(u.username)} / #${num(u.userId)}</td><td>${h(u.nickname)} · ${h(status(u.accountStatus))}</td><td>${h(date(u.registeredAt))}</td><td>${button('通过', 'user-approve', u.userId)}${button('拒绝', 'user-reject', u.userId)}</td></tr>`))}</div><div class="panel"><h3>待审核路线 · ${pendingRoutes.length}</h3>${table(['路线', '发布者 ID', '操作'], pendingRoutes.map(r => `<tr><td>${h(r.title)}</td><td>${h(r.publisherId)}</td><td>${button('查看完整信息', 'review-detail', r.routeId)}${button('通过', 'route-approve', r.routeId)}${button('拒绝', 'route-reject', r.routeId)}</td></tr>`))}</div></div><div class="admin-actions"><div class="panel"><h3>添加标签</h3><form id="keyword-form" class="inline-form"><label>标签<input name="name" required maxlength="50" placeholder="例如：自然风景"></label><button class="primary-button">添加</button></form></div><div class="panel"><h3>添加商品</h3><form id="product-form" class="form-grid"><label>名称<input name="name" required maxlength="120"></label><label>积分价格<input name="pointsPrice" type="number" min="1" required></label><label>库存<input name="stock" type="number" min="0" required></label><label>描述<input name="description"></label><details class="wide publish-section"><summary>商品配图</summary><label>图片网址<input name="imageUrl" type="url" placeholder="https://..."></label><label>或上传图片（PNG/JPEG，最大5MB）<input name="imageFile" type="file" accept="image/png,image/jpeg"></label></details><button class="primary-button wide">上架商品</button></form></div></div><div class="panel"><h3>用户管理</h3>${table(['昵称','登录账号','状态','角色','注册时间','操作'], users.map(u=>`<tr><td><strong>${h(u.nickname)}</strong></td><td>${h(u.username)}</td><td><span class="personal-status status-${h(u.accountStatus)}">${h(status(u.accountStatus))}</span></td><td>${h(u.roleNames)}</td><td>${h(date(u.registeredAt))}</td><td><div class="personal-actions">${button('发放积分','grant-points',u.userId)}${button('授予官方角色','grant-official',u.userId)}</div></td></tr>`))}</div><div class="panel"><h3>商品管理</h3>${table(['商品', '价格 / 库存', '操作'], products.map(p => `<tr><td>${h(p.productName)} <small>(${status(p.productStatus)})</small></td><td>${num(p.pointsPrice)} / ${num(p.stockQuantity)}</td><td>${button('补货', 'restock', p.productId)}${p.productStatus !== 'OFF_SALE' ? button('下架', 'off-sale', p.productId) : ''}</td></tr>`))}</div><div class="panel"><h3>兑换订单</h3>${table(['订单', '用户 / 商品', '状态', '操作'], orders.map(o => `<tr><td>#${h(o.redemptionId)}</td><td>${h(o.nickname)} · ${h(o.productName)} × ${num(o.quantity)}</td><td>${status(o.orderStatus)}</td><td>${o.orderStatus === 'PENDING_PICKUP' ? button('确认发放', 'fulfill', o.redemptionId) : ''}</td></tr>`))}</div><div class="panel"><h3>课程报告</h3><p class="panel-sub">导出路线、用户和点位排行榜 Word 报告。</p><button class="subtle-button" data-action="download-report">下载报告 .docx</button></div></div>`;
     root.insertAdjacentHTML('beforeend', `<div class="panel catalog-manager"><h3>标签管理</h3><p class="help">停用后不再供新路线选择，已有路线和历史记录保留；可随时恢复。</p>${table(['标签', '状态', '引用路线数', '操作'], labels.map(k => `<tr><td>${h(k.keywordName)}</td><td>${Number(k.active) ? '启用' : '已停用'}</td><td>${num(k.routeCount)}</td><td>${button(Number(k.active) ? '停用' : '恢复', Number(k.active) ? 'label-disable' : 'label-enable', k.keywordId)}</td></tr>`))}</div><div class="panel catalog-manager"><h3>路线使用的点位</h3><p class="help">这里只列出路线实际用过的 POI；停用后从搜索结果中隐藏，历史路线仍保留。</p>${table(['点位', '状态', '引用路线数', '操作'], points.map(p => `<tr><td>${h(p.pointName)}<br><small>${h(p.provider)} · ${h(p.poiId)}</small></td><td>${h(status(p.pointStatus))}</td><td>${num(p.routeCount)}</td><td><button class="mini-button" type="button" data-action="${p.pointStatus === 'ACTIVE' ? 'point-disable' : 'point-enable'}" data-provider="${h(p.provider)}" data-poi-id="${h(p.poiId)}">${p.pointStatus === 'ACTIVE' ? '停用' : '恢复'}</button></td></tr>`))}</div>`);
 
     renderTools('admin');
     renderBatchTools();
     organizeAdminTabs();
+    setReviewCount(pendingUsers.length+pendingRoutes.length);
     if(adminTab==='reports')await renderStatistics();
   }
 
 
+  function setReviewCount(count){document.querySelectorAll('[data-view="admin"],[data-admin-tab="review"]').forEach(b=>{b.querySelector('.review-count')?.remove();if(count)b.insertAdjacentHTML('beforeend',`<span class="review-count">${count}</span>`);});}
+  async function refreshReviewCount(){if(!state.me?.roles?.includes('ADMIN'))return;try{const [u,r]=await Promise.all([api('/admin/users/pending'),api('/admin/routes/pending')]);setReviewCount(u.length+r.length);}catch(_){}}
+  setInterval(()=>{if(!document.hidden)refreshReviewCount();},60000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshReviewCount();});
   let adminTab='review';
   function organizeAdminTabs(){
     const groups=[['review','审核中心'],['users','用户管理'],['commerce','商品与订单'],['catalog','标签与点位'],['batch','批量导入'],['audit','审计日志'],['reports','统计报表']];
@@ -661,7 +672,7 @@
   function renderTools(kind, target=root) {
     if(!state.me?.roles?.includes('ADMIN')) return;
     if(kind==='admin') target.insertAdjacentHTML('beforeend', `<section class="panel"><h3>商品数据导入导出</h3><p>支持 Excel（.xlsx）和 XML。导入只新增商品，最多1000行、2MB；整批校验，名称重复时拒绝导入。</p><button data-tool-download="xlsx">导出Excel</button> <button data-tool-download="xml">导出XML</button> <button data-tool-download="template">下载Excel模板</button><form id="tool-import"><label>选择商品文件<input type="file" name="file" accept=".xlsx,.xml" required></label><button>校验并导入</button></form><p id="import-result" role="status"></p></section><section class="panel"><h3>访问与操作审计</h3><form id="audit-filter" class="filter-bar"><label>用户<input name="username"></label><label>方法<select name="method"><option value="">全部</option><option>GET</option><option>POST</option><option>PUT</option><option>DELETE</option></select></label><label>路径<input name="path"></label><label>开始<input type="date" name="from"></label><label>结束<input type="date" name="to"></label><button>查询日志</button></form><div id="audit-results"></div></section>`);
-    else target.insertAdjacentHTML('beforeend', `<section class="panel"><h3>统计钻取与关联明细</h3><p>选择指标后，从年逐级进入月、日和事件记录。兑换记录关联用户与商品，打卡记录关联用户与路线。</p><form id="drill-filter" class="filter-bar"><label>指标<select name="metric"><option value="checkins">打卡</option><option value="users">用户</option><option value="routes">路线</option><option value="orders">兑换订单</option></select></label><label>开始<input type="date" name="from" value="${h(statsFrom)}" required></label><label>结束<input type="date" name="to" value="${h(statsTo)}" required></label><button>开始钻取</button></form><div id="drill-results"></div></section>`);
+    else target.insertAdjacentHTML('beforeend', `<section class="panel"><h3>统计钻取与关联明细</h3><p></p><form id="drill-filter" class="filter-bar"><label>指标<select name="metric"><option value="checkins">打卡</option><option value="users">用户</option><option value="routes">路线</option><option value="orders">兑换订单</option></select></label><label>开始<input type="date" name="from" value="${h(statsFrom)}" required></label><label>结束<input type="date" name="to" value="${h(statsTo)}" required></label><button>开始钻取</button></form><div id="drill-results"></div></section>`);
   }
   let auditQuery=null, drillQuery=null, drillHistory=[];
   const toolColumns={log_id:'日志编号',occurred_at:'时间',username:'用户',method:'方法',request_path:'路径',response_status:'状态码',total:'数量',failed:'失败数',id:'记录编号',name:'关联信息',state:'状态',eventTime:'事件时间',routeId:'路线编号'};
@@ -691,6 +702,8 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  function uiDialog(message,input=false){return new Promise(resolve=>{const d=document.createElement('dialog');d.className='modal interaction-dialog';d.innerHTML=`<form method="dialog"><h2>${input?'填写信息':'确认操作'}</h2><p>${h(message)}</p>${input?'<input name="value" aria-label="填写内容" autocomplete="off" required>':''}<div class="interaction-actions"><button type="button" class="subtle-button" data-dismiss>取消</button><button type="submit" class="primary-button">确认</button></div></form>`;document.body.append(d);let result=input?null:false;d.querySelector('[data-dismiss]').onclick=()=>d.close();d.querySelector('form').onsubmit=e=>{e.preventDefault();result=input?d.querySelector('input').value:true;d.close();};d.addEventListener('close',()=>{d.remove();resolve(result);},{once:true});d.showModal();});}
+  const uiConfirm=message=>uiDialog(message),uiPrompt=message=>uiDialog(message,true);
   async function act(action, id, trigger) {
     if (action === 'toggle-password') {
       const form = document.querySelector('#auth-form'), reveal = form.elements.password.type === 'password';
@@ -726,33 +739,17 @@
     if (action === 'login') { if (!authDialog.open) authDialog.show(); return; }
     if (action === 'load-more-routes') { await loadMoreRoutes(); return; }
     if (action === 'detail') { await showDetail(id); return; }
-    if (action === 'card-favorite') {
-      if (!needLogin()) return;
-      const wasFavorited = state.favoriteRouteIds.has(id);
-      await api(`/routes/${id}/favorite`, { method: wasFavorited ? 'DELETE' : 'POST' });
-      if (wasFavorited) state.favoriteRouteIds.delete(id); else state.favoriteRouteIds.add(id);
-      const route = state.routes.find(item => Number(item.routeId) === id);
-      if (route) route.favoriteCount = Math.max(0, Number(route.favoriteCount || 0) + (wasFavorited ? -1 : 1));
-      trigger.classList.toggle('is-favorited', !wasFavorited);
-      trigger.setAttribute('aria-pressed', String(!wasFavorited));
-      trigger.setAttribute('aria-label', `${wasFavorited ? '收藏' : '取消收藏'}路线：${route?.title || ''}`);
-      trigger.title = wasFavorited ? '收藏路线' : '取消收藏';
-      trigger.querySelector('.visually-hidden').textContent = wasFavorited ? '收藏路线' : '已收藏';
-      const count = trigger.closest('.route-card')?.querySelector('[data-card-favorite-count]');
-      if (count && route) count.textContent = num(route.favoriteCount);
-      toast(wasFavorited ? '已取消收藏' : '已收藏');
-      return;
-    }
+    if(action==='card-like'||action==='card-save'){if(!needLogin())return;const endpoint=action==='card-like'?'like':'favorite';const current=await api(`/routes/${id}/interaction`);const selected=endpoint==='like'?current.liked:current.favorited;await api(`/routes/${id}/${endpoint}`,{method:selected?'DELETE':'POST'});await renderRoutes(state.page);return;}
     if (['label-disable', 'label-enable'].includes(action)) {
       if (!needLogin()) return;
       const active = action.endsWith('-enable');
-      if (!active && !confirm('确定停用这个标签吗？已有路线保留，新路线不可再选择。')) return;
+      if (!active && !await uiConfirm('确定停用这个标签吗？已有路线保留，新路线不可再选择。')) return;
       await api(`/admin/keywords/${id}/status`, { method: 'PATCH', body: { active } });
       await renderAdmin(); toast(active ? '已恢复，可重新选择' : '已停用，历史路线保留'); return;
     }
     if (['point-disable', 'point-enable'].includes(action)) {
       const active = action === 'point-enable';
-      if (!active && !confirm('确定停用这个点位吗？历史路线保留，新路线不可再选择。')) return;
+      if (!active && !await uiConfirm('确定停用这个点位吗？历史路线保留，新路线不可再选择。')) return;
       await api(`/admin/map-points/${encodeURIComponent(trigger.dataset.provider)}/${encodeURIComponent(trigger.dataset.poiId)}/status`,
         { method: 'PATCH', body: { active } });
       await renderAdmin(); toast(active ? '点位已恢复' : '点位已停用'); return;
@@ -776,35 +773,34 @@
     const routeAction = { like: ['POST', 'like'], unlike: ['DELETE', 'like'], favorite: ['POST', 'favorite'], unfavorite: ['DELETE', 'favorite'] }[action];
     if (routeAction) { await api(`/routes/${id}/${routeAction[1]}`, { method: routeAction[0] }); await refreshMe(); if (state.view === 'my') await renderMy(); await showDetail(id); toast('操作成功'); return; }
     if (action === 'checkin') {
-      const form = document.querySelector('#checkin-form'); form.dataset.routeId = id; formFeedback(form);
-      document.querySelector('#checkin-dialog').showModal(); return;
+      const result=await api(`/routes/${id}/checkins`,{method:'POST',body:{note:null}});await refreshMe();if(state.view==='routes')await renderRoutes(state.page);else if(state.view==='my')await renderMy();if(detailDialog.open)await showDetail(id);toast(result.pointsAwarded>0?`打卡成功，获得 ${num(result.pointsAwarded)} 积分`:'打卡成功');return;
     }
     if (action === 'redeem') {if(!needLogin())return;await refreshMe();const products=await api('/products',{auth:false});const p=products.find(p=>Number(p.productId)===id);if(!p)throw Error('商品已下架');openRedemption(p);return;}
-    if (action === 'close-route' && confirm('确定关闭这条路线吗？')) { await api(`/routes/${id}/close`, { method: 'POST' }); await renderMy(); toast('路线已关闭'); return; }
-    if (action === 'cancel-order' && confirm('确定取消兑换并退回积分吗？')) { await api(`/redemptions/${id}/cancel`, { method: 'POST' }); await refreshMe(); await renderMy(); toast('兑换已取消，积分已退回'); return; }
+    if (action === 'close-route' && await uiConfirm('确定关闭这条路线吗？')) { await api(`/routes/${id}/close`, { method: 'POST' }); await renderMy(); toast('路线已关闭'); return; }
+    if (action === 'cancel-order' && await uiConfirm('确定取消兑换并退回积分吗？')) { await api(`/redemptions/${id}/cancel`, { method: 'POST' }); await refreshMe(); await renderMy(); toast('兑换已取消，积分已退回'); return; }
     if (action.endsWith('-approve') || action.endsWith('-reject')) {
       const [target, decision] = action.split('-');
-      if (!confirm(`确认${decision === 'approve' ? '通过' : '拒绝'}该${target === 'user' ? '用户' : '路线'}吗？`)) return;
+      if (!await uiConfirm(`确认${decision === 'approve' ? '通过' : '拒绝'}该${target === 'user' ? '用户' : '路线'}吗？`)) return;
       await api(`/admin/${target === 'user' ? 'users' : 'routes'}/${id}/review?approve=${decision === 'approve'}${target === 'route' && reviewVersions[id] != null ? `&version=${reviewVersions[id]}` : ''}`, { method: 'POST' });
       if (detailDialog.open) detailDialog.close();
       await renderAdmin(); toast('审核已完成'); return;
     }
     if (action === 'grant-points') {
-      const points = Number(prompt('输入发放积分数量（1到100000）：'));
+      const points = Number(await uiPrompt('输入发放积分数量（1到100000）：'));
       if (!Number.isInteger(points) || points < 1 || points > 100000) return toast('请输入1到100000的整数', true);
-      const reason = prompt('填写积分调整原因：');
+      const reason = '管理员发放积分';
       if (!reason?.trim()) return toast('需要填写原因', true);
       await api(`/admin/users/${id}/points`, { method: 'POST', body: { points, reason: reason.trim() } });
       toast('积分已调整'); return;
     }
-    if (action === 'grant-official' && confirm('确认授予该用户官方人员角色吗？')) { await api(`/admin/users/${id}/roles`, { method: 'POST', body: { role: 'OFFICIAL' } }); toast('角色已授予'); return; }
+    if (action === 'grant-official' && await uiConfirm('确认授予该用户官方人员角色吗？')) { await api(`/admin/users/${id}/roles`, { method: 'POST', body: { role: 'OFFICIAL' } }); toast('角色已授予'); return; }
     if (action === 'restock') {
-      const quantity = Number(prompt('输入补货数量：'));
+      const quantity = Number(await uiPrompt('输入补货数量：'));
       if (!Number.isInteger(quantity) || quantity < 1) return toast('请输入正整数', true);
       await api(`/admin/products/${id}/restock`, { method: 'POST', body: { quantity } }); await renderAdmin(); toast('补货完成'); return;
     }
-    if (action === 'off-sale' && confirm('确定下架该商品吗？')) { await api(`/admin/products/${id}/off-sale`, { method: 'POST' }); await renderAdmin(); toast('商品已下架'); return; }
-    if (action === 'fulfill' && confirm('确认奖品已发放给用户吗？')) { await api(`/admin/redemptions/${id}/fulfill`, { method: 'POST' }); await renderAdmin(); toast('订单已完成'); return; }
+    if (action === 'off-sale' && await uiConfirm('确定下架该商品吗？')) { await api(`/admin/products/${id}/off-sale`, { method: 'POST' }); await renderAdmin(); toast('商品已下架'); return; }
+    if (action === 'fulfill' && await uiConfirm('确认奖品已发放给用户吗？')) { await api(`/admin/redemptions/${id}/fulfill`, { method: 'POST' }); await renderAdmin(); toast('订单已完成'); return; }
     if (action === 'download-report') { await downloadReport(); toast('报告已开始下载'); }
   }
 
@@ -940,6 +936,7 @@
   });
 
   document.addEventListener('submit', async event => {
+    if(event.target.closest('.interaction-dialog'))return;
     if (event.target.matches('[data-batch-import],[data-library-upload]') || ['auth-form','route-pagination','tool-import','audit-filter','drill-filter','shop-search','redeem-form','shop-page-form','my-search'].includes(event.target.id)) return;
     event.preventDefault();
     const form = event.target;
@@ -956,8 +953,8 @@
       else if (form.id === 'checkin-form') {
         if (!needLogin()) return;
         const id = Number(form.dataset.routeId);
-        const result = await api(`/routes/${id}/checkins`, { method: 'POST', body: { note: data.note.trim() } });
-        document.querySelector('#checkin-dialog').close(); form.reset(); await refreshMe(); if (state.view === 'my') await renderMy(); await showDetail(id);
+        const result = await api(`/routes/${id}/checkins`, { method: 'POST', body: { note: null } });
+        document.querySelector('#checkin-dialog').close(); form.reset(); await refreshMe(); if (state.view === 'my') await renderMy();else if(state.view==='routes')await renderRoutes(state.page);if(detailDialog.open)await showDetail(id);
         toast(result.pointsAwarded > 0 ? `打卡成功，获得 ${num(result.pointsAwarded)} 积分` : '打卡成功，已记录足迹（本次未发放积分）');
       }
       else if (form.id === 'stats-filter') { statsFrom = data.from; statsTo = data.to; await renderStatistics(); }

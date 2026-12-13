@@ -313,7 +313,7 @@ public class ProjectService {
 
     public List<Map<String, Object>> myRoutes(String username) {
         return jdbc.queryForList("""
-            SELECT route_id AS routeId,title,route_kind AS routeKind,route_status AS routeStatus,
+            SELECT route_id AS routeId,title,cover_url AS coverUrl,route_kind AS routeKind,route_status AS routeStatus,
                    checkin_bonus_points AS checkinBonusPoints,reward_total_slots AS rewardTotalSlots,
                    reward_claimed_slots AS rewardClaimedSlots,reward_deadline AS rewardDeadline,
                    reward_escrow_points AS rewardEscrowPoints,reward_refund_reason AS rewardRefundReason,

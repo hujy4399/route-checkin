@@ -2,6 +2,10 @@
 
 Java 17、Spring Boot 4.0、MyBatis、MySQL 8.0、Flyway。数据库设计见上级目录的《路线打卡.md》。V10 起地点来自高德 POI，不再维护本地 `map_point` 目录。
 
+## 最新修改
+
+当前页面结构、地图榜单联动和队友拉取后的验证步骤见 [2026-12-14修改说明](docs/2026-12-14修改说明.md)。地图功能已并入城市榜单，个人入口统一为个人中心，统计分析位于管理中心的统计报表页签。
+
 ## 启动
 
 1. 启动本机 MySQL，创建 UTF-8 数据库：`CREATE DATABASE route_checkin CHARACTER SET utf8mb4;`。
