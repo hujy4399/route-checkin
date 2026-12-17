@@ -327,7 +327,28 @@
     }
   }
 
+  function routeGridColumns() {
+    return Math.max(1, Math.min(10, Math.floor((root.clientWidth + 24) / 254)));
+  }
+
+  function routeGridPageSize(columns) {
+    return columns * Math.max(1, Math.round(10 / columns));
+  }
+
+  new ResizeObserver(() => {
+    const list = root.querySelector('#route-list');
+    if (state.view !== 'routes' || !list) return;
+    const columns = routeGridColumns();
+    list.style.setProperty('--route-columns', columns);
+    const size = routeGridPageSize(columns);
+    if (size !== state.size) {
+      renderRoutes(Math.floor(state.page * state.size / size)).catch(showError);
+    }
+  }).observe(root);
+
   async function renderRoutes(page = 0) {
+    const columns = routeGridColumns();
+    state.size = routeGridPageSize(columns);
     const request = ++routeRequest;
     routeObserver?.disconnect(); routeObserver = null; routeLoading = true;
     state.page = page;
@@ -350,7 +371,7 @@
     if (document.activeElement !== heroSearchInput) heroSearchInput.value = state.query;
     root.innerHTML = heading('EXPLORE ROUTES', state.query ? '搜索结果' : '推荐路线', '', state.query ? `共 ${num(state.totalRoutes)} 条路线` : '') +
       `<form id="search-form" class="route-filters"><label class="filter-field"><span>路线主题</span><select name="keyword" aria-label="按标签筛选"><option value="">全部标签</option>${keywords.map(k => `<option value="${h(k.keywordName)}" ${k.keywordName === state.keyword ? 'selected' : ''}>${h(k.keywordName)}</option>`).join('')}</select></label><label class="filter-field"><span>排列方式</span><select name="sort" aria-label="路线排序">${[['newest','最新发布'],['favorites','收藏最多'],['checkins','打卡最多']].map(([value,label]) => `<option value="${value}" ${state.sort === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label></form>` +
-      (routes.length ? `<div id="route-list" class="card-grid route-library ${routes.length === 1 ? 'single-route' : routes.length === 2 ? 'two-routes' : ''}">${routes.map(routeCard).join('')}</div>` : empty('还没有符合条件的路线', '换个标签试试，或发布第一条路线。')) +
+      (routes.length ? `<div id="route-list" style="--route-columns:${columns}" class="card-grid route-library ${routes.length === 1 ? 'single-route' : routes.length === 2 ? 'two-routes' : ''}">${routes.map(routeCard).join('')}</div>` : empty('还没有符合条件的路线', '换个标签试试，或发布第一条路线。')) +
       `<form id="route-pagination" class="route-pagination"><button type="button" data-page="0" ${state.page===0?'disabled':''}>首页</button><button type="button" data-page="${state.page-1}" ${state.page===0?'disabled':''}>上一页</button><span>第 ${state.totalPages?state.page+1:0} / ${state.totalPages} 页</span><button type="button" data-page="${state.page+1}" ${state.page+1>=state.totalPages?'disabled':''}>下一页</button><button type="button" data-page="${state.totalPages-1}" ${state.page+1>=state.totalPages?'disabled':''}>末页</button><label>跳至<input name="page" type="number" min="1" max="${Math.max(1,state.totalPages)}" value="${state.page+1}" required></label><button ${!state.totalPages?'disabled':''}>跳转</button></form>`;
     routeLoading = false;
   }
@@ -691,22 +712,45 @@
 
   async function renderAdmin() {
     if (!state.me?.roles?.includes('ADMIN')) return;
-    const [pendingUsers, pendingRoutes, users, products, orders, labels, points] = await Promise.all(['/admin/users/pending', '/admin/routes/pending', '/admin/users', '/admin/products', '/admin/redemptions', '/admin/keywords', '/admin/map-points'].map(path => api(path)));
+    const [pendingUsers, pendingRoutes, users, products, orders, labels, points, pendingOrders] = await Promise.all(['/admin/users/pending', '/admin/routes/pending', '/admin/users', '/admin/products', '/admin/redemptions', '/admin/keywords', '/admin/map-points', '/admin/redemptions/pending-count'].map(path => api(path)));
     if (state.view !== 'admin') return;
     reviewVersions = Object.fromEntries(pendingRoutes.map(r => [r.routeId, r.version]));
-    root.innerHTML = heading('ADMIN WORKSPACE', '管理中心', '审核、积分和商城运营。') + `<div class="admin-stack"><div class="two-col"><div class="panel"><h3>待审核用户 · ${pendingUsers.length}</h3>${pendingUserTable(pendingUsers)}</div><div class="panel"><h3>待审核路线 · ${pendingRoutes.length}</h3>${pendingRouteTable(pendingRoutes)}</div></div><div class="admin-actions"><div class="panel"><h3>添加标签</h3><form id="keyword-form" class="inline-form"><label>标签<input name="name" required maxlength="50" placeholder="例如：自然风景"></label><button class="primary-button">添加</button></form></div><div class="panel"><h3>添加商品</h3><form id="product-form" class="form-grid"><label>名称<input name="name" required maxlength="120"></label><label>积分价格<input name="pointsPrice" type="number" min="1" required></label><label>库存<input name="stock" type="number" min="0" required></label><label>描述<input name="description"></label><details class="wide publish-section"><summary>商品配图</summary><label>图片网址<input name="imageUrl" type="url" placeholder="https://..."></label><label>或上传图片（PNG/JPEG，最大5MB）<input name="imageFile" type="file" accept="image/png,image/jpeg"></label></details><button class="primary-button wide">上架商品</button></form></div></div><div class="panel"><h3>用户管理</h3>${table(['昵称','登录账号','状态','角色','注册时间','操作'], users.map(u=>`<tr><td><strong>${h(u.nickname)}</strong></td><td>${h(u.username)}</td><td><span class="personal-status status-${h(u.accountStatus)}">${h(status(u.accountStatus))}</span></td><td>${h(u.roleNames)}</td><td>${h(date(u.registeredAt))}</td><td><div class="personal-actions">${button('发放积分','grant-points',u.userId)}${button('授予官方角色','grant-official',u.userId)}</div></td></tr>`))}</div><div class="panel"><h3>商品管理</h3>${adminProductTable(products)}</div><div class="panel"><h3>兑换订单</h3>${adminOrderTable(orders)}</div><div class="panel"><h3>课程报告</h3><p class="panel-sub">导出路线、用户和点位排行榜 Word 报告。</p><button class="subtle-button" data-action="download-report">下载报告 .docx</button></div></div>`;
+    root.innerHTML = heading('ADMIN WORKSPACE', '管理中心', '审核、积分和商城运营。') + `<div class="admin-stack"><div class="two-col"><div class="panel"><h3>待审核用户 · ${pendingUsers.length}</h3>${pendingUserTable(pendingUsers)}</div><div class="panel"><h3>待审核路线 · ${pendingRoutes.length}</h3>${pendingRouteTable(pendingRoutes)}</div></div><div class="admin-actions"><div class="panel"><h3>添加标签</h3><form id="keyword-form" class="inline-form"><label>标签<input name="name" required maxlength="50" placeholder="例如：自然风景"></label><button class="primary-button">添加</button></form></div><div class="panel"><h3>添加商品</h3><form id="product-form" class="form-grid"><label>名称<input name="name" required maxlength="120"></label><label>积分价格<input name="pointsPrice" type="number" min="1" required></label><label>库存<input name="stock" type="number" min="0" required></label><label>描述<input name="description"></label><details class="wide publish-section"><summary>商品配图</summary><label>图片网址<input name="imageUrl" type="url" placeholder="https://..."></label><label>或上传图片（PNG/JPEG，最大5MB）<input name="imageFile" type="file" accept="image/png,image/jpeg"></label></details><button class="primary-button wide">上架商品</button></form></div></div><div class="panel"><h3>用户管理</h3>${table(['昵称','登录账号','状态','角色','注册时间','操作'], users.map(u=>`<tr><td><strong>${h(u.nickname)}</strong></td><td>${h(u.username)}</td><td><span class="personal-status status-${h(u.accountStatus)}">${h(status(u.accountStatus))}</span></td><td>${h(u.roleNames)}</td><td>${h(date(u.registeredAt))}</td><td><div class="personal-actions">${button('发放积分','grant-points',u.userId)}${button('授予官方角色','grant-official',u.userId)}</div></td></tr>`))}</div><div class="panel"><h3>商品管理</h3>${adminProductTable(products)}</div><div class="panel"><h3>兑换订单 <span data-order-count></span></h3>${adminOrderTable(orders)}</div><div class="panel"><h3>课程报告</h3><p class="panel-sub">导出路线、用户和点位排行榜 Word 报告。</p><button class="subtle-button" data-action="download-report">下载报告 .docx</button></div></div>`;
     root.insertAdjacentHTML('beforeend', `<div class="panel catalog-manager"><h3>标签管理</h3><p class="help">停用后不再供新路线选择，已有路线和历史记录保留；可随时恢复。</p>${table(['标签', '状态', '引用路线数', '操作'], labels.map(k => `<tr><td>${h(k.keywordName)}</td><td>${Number(k.active) ? '启用' : '已停用'}</td><td>${num(k.routeCount)}</td><td>${button(Number(k.active) ? '停用' : '恢复', Number(k.active) ? 'label-disable' : 'label-enable', k.keywordId)}</td></tr>`))}</div><div class="panel catalog-manager"><h3>路线使用的点位</h3><p class="help">这里只列出路线实际用过的 POI；停用后从搜索结果中隐藏，历史路线仍保留。</p>${table(['点位', '状态', '引用路线数', '操作'], points.map(p => `<tr><td>${h(p.pointName)}<br><small>${h(p.provider)} · ${h(p.poiId)}</small></td><td>${h(status(p.pointStatus))}</td><td>${num(p.routeCount)}</td><td><button class="mini-button" type="button" data-action="${p.pointStatus === 'ACTIVE' ? 'point-disable' : 'point-enable'}" data-provider="${h(p.provider)}" data-poi-id="${h(p.poiId)}">${p.pointStatus === 'ACTIVE' ? '停用' : '恢复'}</button></td></tr>`))}</div>`);
 
     renderTools('admin');
     renderBatchTools();
     organizeAdminTabs();
-    setReviewCount(pendingUsers.length+pendingRoutes.length);
+    setAdminCounts(pendingUsers.length + pendingRoutes.length, pendingOrders.count);
     if(adminTab==='reports')await renderStatistics();
   }
 
 
-  function setReviewCount(count){document.querySelectorAll('[data-view="admin"],[data-admin-tab="review"]').forEach(b=>{b.querySelector('.review-count')?.remove();if(count)b.insertAdjacentHTML('beforeend',`<span class="review-count">${count}</span>`);});}
-  async function refreshReviewCount(){if(!state.me?.roles?.includes('ADMIN'))return;try{const [u,r]=await Promise.all([api('/admin/users/pending'),api('/admin/routes/pending')]);setReviewCount(u.length+r.length);}catch(_){}}
+  function setAdminCounts(reviewCount, orderCount) {
+    function setBadge(selector, count, label) {
+      document.querySelectorAll(selector).forEach(element => {
+        element.querySelector('.review-count')?.remove();
+        if (count > 0) {
+          element.insertAdjacentHTML('beforeend', `<span class="review-count" aria-label="${count} 项${label}">${count}</span>`);
+        }
+      });
+    }
+    setBadge('[data-view="admin"]', reviewCount + orderCount, '待办');
+    setBadge('[data-admin-tab="review"]', reviewCount, '待审核');
+    setBadge('[data-admin-tab="commerce"],[data-order-count]', orderCount, '待发放');
+  }
+
+  async function refreshReviewCount() {
+    if (!state.me?.roles?.includes('ADMIN')) return;
+    try {
+      const [users, routes, orders] = await Promise.all([
+        api('/admin/users/pending'), api('/admin/routes/pending'), api('/admin/redemptions/pending-count')
+      ]);
+      if (state.me?.roles?.includes('ADMIN')) {
+        setAdminCounts(users.length + routes.length, orders.count);
+      }
+    } catch (_) {}
+  }
   setInterval(()=>{if(!document.hidden)refreshReviewCount();},60000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshReviewCount();});
   let adminTab='review';

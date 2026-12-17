@@ -290,6 +290,11 @@ public class ApiController {
         return service.adminOrders();
     }
 
+    @GetMapping("/admin/redemptions/pending-count")
+    public Map<String, Long> pendingOrderCount() {
+        return Map.of("count", service.pendingOrderCount());
+    }
+
     @GetMapping("/admin/routes/pending")
     public List<Map<String, Object>> pendingRoutes() {
         return service.pendingRoutes();

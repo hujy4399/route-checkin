@@ -372,13 +372,20 @@ public class ProjectService {
             """);
     }
 
+    public long pendingOrderCount() {
+        return jdbc.queryForObject(
+                "SELECT COUNT(*) FROM redemption_order WHERE order_status = 'PENDING_PICKUP'", Long.class);
+    }
+
     public List<Map<String, Object>> adminOrders() {
         return jdbc.queryForList("""
             SELECT redemption_id AS redemptionId,order_status AS orderStatus,
                    quantity,unit_points_snapshot AS unitPointsSnapshot,
                    redeemed_at AS redeemedAt,user_id AS userId,nickname,
                    product_name AS productName
-            FROM v_admin_redemptions ORDER BY redeemed_at DESC,redemption_id DESC LIMIT 100
+            FROM v_admin_redemptions
+            ORDER BY (order_status = 'PENDING_PICKUP') DESC, redeemed_at DESC, redemption_id DESC
+            LIMIT 100
             """);
     }
 

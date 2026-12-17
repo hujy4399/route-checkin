@@ -424,6 +424,7 @@ input:focus,select:focus,textarea:focus{border-color:#6f9b71;box-shadow:0 0 0 3p
 .home-view:not(.auth-screen) .account-button::after{border-color:#fff}
 .home-view:not(.auth-screen) .balance-pill{background:#ffffff1c;color:#fff}
 .home-view:not(.auth-screen) .view-root{padding-left:24px;padding-right:24px}
+#route-list.card-grid.route-library{grid-template-columns:repeat(var(--route-columns,1),minmax(0,1fr));gap:24px}
 .home-view .card-grid.route-library,.home-view .view-root>.section-heading,.home-view .route-filters{max-width:none;margin-left:0;margin-right:0}
 .card-grid.route-library .route-photo{aspect-ratio:3 / 2;border-radius:12px 12px 0 0}
 .card-grid.route-library .route-card,.card-grid.route-library.single-route .route-card{overflow:hidden;border:1px solid #d6e4d8;border-radius:12px;background:#f4f8f2}
