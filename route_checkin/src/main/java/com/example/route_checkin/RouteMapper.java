@@ -9,9 +9,18 @@ import org.apache.ibatis.annotations.Options;
 
 @Mapper
 public interface RouteMapper {
+    // Explicit covers take precedence over the first photographed point in route order.
+    String DISPLAY_COVER = """
+        COALESCE(NULLIF(TRIM(r.cover_url), ''),
+            (SELECT rp.image_url FROM route_point rp
+             WHERE rp.route_id=r.route_id AND NULLIF(TRIM(rp.image_url), '') IS NOT NULL
+             ORDER BY rp.sequence_no LIMIT 1)) AS coverUrl
+        """;
+
     @Select("""
         <script>
-        SELECT r.route_id AS routeId, r.version, r.title, r.description, r.cover_url AS coverUrl, r.route_kind AS routeKind, r.recommended_minutes AS recommendedMinutes,
+        SELECT r.route_id AS routeId, r.version, r.title, r.description, """ + DISPLAY_COVER + """
+        , r.route_kind AS routeKind,
                r.published_at AS publishedAt, u.nickname AS publisherNickname,
                r.checkin_bonus_points AS checkinBonusPoints,r.reward_total_slots AS rewardTotalSlots,
                r.reward_claimed_slots AS rewardClaimedSlots,r.reward_deadline AS rewardDeadline,
@@ -33,7 +42,6 @@ public interface RouteMapper {
         <choose>
           <when test="sort == 'favorites'">ORDER BY favoriteCount DESC, r.published_at DESC, r.route_id DESC</when>
           <when test="sort == 'checkins'">ORDER BY checkinCount DESC, r.published_at DESC, r.route_id DESC</when>
-          <when test="sort == 'duration'">ORDER BY r.recommended_minutes ASC, r.published_at DESC, r.route_id DESC</when>
           <otherwise>ORDER BY r.published_at DESC, r.route_id DESC</otherwise>
         </choose>
         LIMIT #{limit} OFFSET #{offset}
@@ -64,20 +72,21 @@ public interface RouteMapper {
     long countPublished(@Param("keyword") String keyword, @Param("q") String q);
 
     @Select("""
-        SELECT route_id AS routeId, title, description, cover_url AS coverUrl,
+        SELECT r.route_id AS routeId, title, description,
+        """ + DISPLAY_COVER + """
+        ,
                checkin_bonus_points AS checkinBonusPoints,
                reward_total_slots AS rewardTotalSlots,reward_claimed_slots AS rewardClaimedSlots,
                reward_deadline AS rewardDeadline,reward_escrow_points AS rewardEscrowPoints,
                reward_refund_reason AS rewardRefundReason,
                publisher_id AS publisherId, route_kind AS routeKind,
-               recommended_minutes AS recommendedMinutes,
                available_from AS availableFrom, available_until AS availableUntil,
                published_at AS publishedAt,
-               (SELECT nickname FROM app_user u WHERE u.user_id=`route`.publisher_id) AS publisherNickname,
-               (SELECT COUNT(*) FROM route_like l WHERE l.route_id=`route`.route_id AND l.is_active=1) AS likeCount,
-               (SELECT COUNT(*) FROM route_favorite f WHERE f.route_id=`route`.route_id AND f.is_active=1) AS favoriteCount,
-               (SELECT COUNT(*) FROM route_checkin c WHERE c.route_id=`route`.route_id) AS checkinCount
-        FROM `route` WHERE route_id = #{id} AND route_status = 'PUBLISHED'
+               (SELECT nickname FROM app_user u WHERE u.user_id=r.publisher_id) AS publisherNickname,
+               (SELECT COUNT(*) FROM route_like l WHERE l.route_id=r.route_id AND l.is_active=1) AS likeCount,
+               (SELECT COUNT(*) FROM route_favorite f WHERE f.route_id=r.route_id AND f.is_active=1) AS favoriteCount,
+               (SELECT COUNT(*) FROM route_checkin c WHERE c.route_id=r.route_id) AS checkinCount
+        FROM `route` r WHERE r.route_id = #{id} AND route_status = 'PUBLISHED'
         """)
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
     Map<String, Object> publishedDetail(@Param("id") long id);

@@ -128,7 +128,7 @@ public class ProjectService {
         if (page < 0 || size < 1 || size > 100) throw bad("page需≥0，size需为1到100");
         if (q != null && q.length() > 100) throw bad("搜索词最多100字");
         if (keyword != null && keyword.length() > 50) throw bad("标签最多50字");
-        if (sort == null || !List.of("newest", "favorites", "checkins", "duration").contains(sort))
+        if (sort == null || !List.of("newest", "favorites", "checkins").contains(sort))
             throw bad("排序方式无效");
         long total = routes.countPublished(keyword, q);
         long pages = total / size + (total % size == 0 ? 0 : 1);
@@ -176,7 +176,7 @@ public class ProjectService {
         Map<String, Object> result = new HashMap<>(row("""
             SELECT r.route_id AS routeId,r.title,r.description,r.cover_url AS coverUrl,
                    r.publisher_id AS publisherId,u.username AS publisherUsername,u.nickname AS publisherNickname,
-                   r.route_kind AS routeKind,r.route_status AS routeStatus,r.recommended_minutes AS recommendedMinutes,
+                   r.route_kind AS routeKind,r.route_status AS routeStatus,
                    r.available_from AS availableFrom,r.available_until AS availableUntil,
                    r.checkin_bonus_points AS checkinBonusPoints,
                    r.reward_total_slots AS rewardTotalSlots,r.reward_claimed_slots AS rewardClaimedSlots,
@@ -247,7 +247,9 @@ public class ProjectService {
         if (provider == null || !provider.matches("AMAP|LEGACY") || poiId == null
                 || !poiId.matches("[A-Za-z0-9-]{1,80}")) throw bad("点位 ID 无效");
         return jdbc.queryForList("""
-            SELECT r.route_id AS routeId,r.title,r.cover_url AS coverUrl,
+            SELECT r.route_id AS routeId,r.title,
+            """ + RouteMapper.DISPLAY_COVER + """
+            ,
                    r.description,r.published_at AS publishedAt
             FROM route_point rp JOIN `route` r ON r.route_id=rp.route_id
             WHERE rp.provider=? AND rp.poi_id=? AND r.route_status='PUBLISHED'
@@ -300,7 +302,17 @@ public class ProjectService {
 
     public Map<String, Object> myInteractions(String username) {
         long uid = userId(username);
-        String columns = "SELECT r.route_id AS routeId,r.title,r.route_status AS routeStatus,r.cover_url AS coverUrl,";
+        String columns = """
+            SELECT r.route_id AS routeId,r.title,r.route_status AS routeStatus,
+            """ + RouteMapper.DISPLAY_COVER + """
+            ,
+                   r.description,r.route_kind AS routeKind,r.reward_total_slots AS rewardTotalSlots,
+                   r.reward_escrow_points AS rewardEscrowPoints,r.checkin_bonus_points AS checkinBonusPoints,
+                   r.reward_deadline AS rewardDeadline,
+                   (SELECT COUNT(*) FROM route_like l WHERE l.route_id=r.route_id AND l.is_active=1) AS likeCount,
+                   (SELECT COUNT(*) FROM route_favorite f WHERE f.route_id=r.route_id AND f.is_active=1) AS favoriteCount,
+                   (SELECT COUNT(*) FROM route_checkin c WHERE c.route_id=r.route_id) AS checkinCount,
+            """;
         String joins = " JOIN `route` r ON r.route_id=i.route_id WHERE i.user_id=?";
         var favorites = jdbc.queryForList(columns + "i.updated_at AS interactedAt FROM route_favorite i" + joins
             + " AND i.is_active=1 ORDER BY i.updated_at DESC,i.favorite_id DESC", uid);
@@ -313,19 +325,24 @@ public class ProjectService {
 
     public List<Map<String, Object>> myRoutes(String username) {
         return jdbc.queryForList("""
-            SELECT route_id AS routeId,title,cover_url AS coverUrl,route_kind AS routeKind,route_status AS routeStatus,
+            SELECT r.route_id AS routeId,title,
+            """ + RouteMapper.DISPLAY_COVER + """
+            ,route_kind AS routeKind,route_status AS routeStatus,
                    checkin_bonus_points AS checkinBonusPoints,reward_total_slots AS rewardTotalSlots,
                    reward_claimed_slots AS rewardClaimedSlots,reward_deadline AS rewardDeadline,
                    reward_escrow_points AS rewardEscrowPoints,reward_refund_reason AS rewardRefundReason,
-                   created_at AS createdAt FROM `route`
+                   created_at AS createdAt FROM `route` r
             WHERE publisher_id=? ORDER BY created_at DESC,route_id DESC
             """, userId(username));
     }
 
     public List<Map<String, Object>> pendingRoutes() {
         return jdbc.queryForList("""
-            SELECT route_id AS routeId,title,publisher_id AS publisherId,version,created_at AS createdAt
-            FROM `route` WHERE route_status='PENDING' ORDER BY created_at
+            SELECT r.route_id AS routeId,r.title,r.description,r.publisher_id AS publisherId,
+                   u.nickname AS publisherNickname,r.version,r.created_at AS createdAt,
+            """ + RouteMapper.DISPLAY_COVER + """
+            FROM `route` r JOIN app_user u ON u.user_id=r.publisher_id
+            WHERE r.route_status='PENDING' ORDER BY r.created_at,r.route_id
             """);
     }
 
@@ -393,7 +410,7 @@ public class ProjectService {
             INSERT INTO `route`(title,description,cover_url,publisher_id,route_kind,route_status,
             recommended_minutes,available_from,available_until,checkin_bonus_points)
             VALUES(?,?,?,?,?,'PENDING',?,?,?,?)
-            """, request.title().trim(), request.description() == null ? "" : request.description().trim(), request.coverUrl(), publisher, kind, request.recommendedMinutes() == null ? 60 : request.recommendedMinutes(),
+            """, request.title().trim(), request.description() == null ? "" : request.description().trim(), request.coverUrl(), publisher, kind, 60,
             request.availableFrom() == null ? null : Timestamp.valueOf(request.availableFrom()),
             request.availableUntil() == null ? null : Timestamp.valueOf(request.availableUntil()), bonus);
         saveRouteRelations(id, request, Map.of());
@@ -488,9 +505,8 @@ public class ProjectService {
                 || (request.description() != null && request.description().length() > 5000)
                 || request.title().length() > 120
                 || (request.coverUrl() != null && (request.coverUrl().length() > 500 || !validImageUrl(request.coverUrl())))
-                || (request.recommendedMinutes() != null && request.recommendedMinutes() <= 0)
                 || selectedPois(request) == null || selectedPois(request).size() < 2
-                || selectedPois(request).size() > 100) throw bad("请填写标题、合法图片地址、正数时长及2到100个不重复点位；介绍最多5000字");
+                || selectedPois(request).size() > 100) throw bad("请填写标题、合法图片地址及2到100个不重复点位；介绍最多5000字");
         var pointKeys = new HashSet<String>();
         for (var point : selectedPois(request)) {
             if (point == null || point.provider() == null || point.poiId() == null
@@ -584,11 +600,11 @@ public class ProjectService {
         if (preserveBounty) refundIfExpired(current, LocalDateTime.now());
         else refundBountyLocked(current, "EDITED");
         jdbc.update("""
-            UPDATE `route` SET title=?,description=?,cover_url=?,route_kind=?,recommended_minutes=?,
+            UPDATE `route` SET title=?,description=?,cover_url=?,route_kind=?,
               available_from=?,available_until=?,checkin_bonus_points=?,route_status='PENDING',
               published_at=NULL,reviewed_at=NULL,reviewed_by=NULL,version=version+1 WHERE route_id=?
             """, request.title().trim(), request.description() == null ? "" : request.description().trim(), request.coverUrl(),
-            request.routeKind() == null ? "NORMAL" : request.routeKind(), request.recommendedMinutes() == null ? 60 : request.recommendedMinutes(),
+            request.routeKind() == null ? "NORMAL" : request.routeKind(),
             request.availableFrom() == null ? null : Timestamp.valueOf(request.availableFrom()),
             request.availableUntil() == null ? null : Timestamp.valueOf(request.availableUntil()),
             rewardPoints(request), id);
@@ -762,7 +778,7 @@ public class ProjectService {
 
     public List<Map<String, Object>> myOrders(String username) {
         return jdbc.queryForList("""
-            SELECT o.redemption_id AS redemptionId,p.product_name AS productName,image_url AS imageUrl,
+            SELECT o.redemption_id AS redemptionId,p.product_name AS productName,p.image_url AS imageUrl,
                    o.quantity,o.unit_points_snapshot AS unitPoints,o.order_status AS orderStatus,
                    o.pickup_code AS pickupCode,o.redeemed_at AS redeemedAt
             FROM redemption_order o JOIN reward_product p ON p.product_id=o.product_id

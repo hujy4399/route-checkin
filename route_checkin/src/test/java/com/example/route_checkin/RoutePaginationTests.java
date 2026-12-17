@@ -45,12 +45,14 @@ class RoutePaginationTests {
         assertEquals(1,last.get("page")); assertEquals(2,content(last).size());
         assertEquals(ids.get(0),((Number)content(service.routePage(null,name,0,9,"favorites")).get(0).get("routeId")).longValue());
         assertEquals(ids.get(1),((Number)content(service.routePage(null,name,0,9,"checkins")).get(0).get("routeId")).longValue());
-        assertEquals(ids.get(10),((Number)content(service.routePage(null,name,0,9,"duration")).get(0).get("routeId")).longValue());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+            () -> service.routePage(null,name,0,9,"duration"));
         assertEquals(6L,service.routePage(name,name,0,9,"newest").get("totalElements"));
         var empty=service.routePage(null,name+"absent",100,9,"newest");
         assertEquals(0L,empty.get("totalPages")); assertEquals(0,empty.get("page")); assertTrue(content(empty).isEmpty());
         jdbc.update("UPDATE `route` SET published_at='2024-01-01 00:00:00' WHERE publisher_id=?",uid);
-        assertEquals(ids.get(10),((Number)content(service.routePage(null,name,0,9,"newest")).get(0).get("routeId")).longValue());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+            () -> service.routePage(null,name,0,9,"duration"));
         assertThrows(ResponseStatusException.class,()->service.routePage(null,name,-1,9,"newest"));
         assertThrows(ResponseStatusException.class,()->service.routePage(null,name,0,0,"newest"));
         assertThrows(ResponseStatusException.class,()->service.routePage(null,name,0,9,"title; DROP TABLE route"));

@@ -4,7 +4,7 @@ Java 17、Spring Boot 4.0、MyBatis、MySQL 8.0、Flyway。数据库设计见上
 
 ## 最新修改
 
-当前页面结构、地图榜单联动和队友拉取后的验证步骤见 [2026-12-14修改说明](docs/2026-12-14修改说明.md)。地图功能已并入城市榜单，个人入口统一为个人中心，统计分析位于管理中心的统计报表页签。
+城市榜单、路线详情、个人中心和管理中心的版本改动与验收步骤见 [修改说明](docs/2026-12-14修改说明.md)。地图功能已并入城市榜单，个人入口统一为个人中心，统计分析位于管理中心的统计报表页签。
 
 ## 启动
 
@@ -44,9 +44,9 @@ Java 17、Spring Boot 4.0、MyBatis、MySQL 8.0、Flyway。数据库设计见上
 
 ## 路线列表排序与滚动加载
 
-首页支持最新发布、收藏最多、打卡最多和时长最短。推荐路线和搜索结果会在滚动到列表底部附近时自动追加下一批，每批请求9条；加载失败时可点击底部提示重试。更改搜索、标签或排序后从第一批重新加载。
+首页支持最新发布、收藏最多和打卡最多。推荐路线和搜索结果每页显示10条，支持翻页及指定页码跳转。更改搜索、标签或排序后回到第一页。
 
-`GET /api/route-page?sort=newest&page=0&size=9&q=公园&keyword=散步`返回`content,totalElements,totalPages,page,size,sort`。支持的排序值是`newest,favorites,checkins,duration`；接口页码从0开始，供滚动加载使用。原`GET /api/routes`数组接口保留兼容现有列表查询。
+`GET /api/route-page?sort=newest&page=0&size=9&q=公园&keyword=散步`返回`content,totalElements,totalPages,page,size,sort`。支持的排序值是`newest,favorites,checkins`；接口页码从0开始，供滚动加载使用。原`GET /api/routes`数组接口保留兼容现有列表查询。
 
 ## 本轮新增
 
@@ -112,7 +112,6 @@ Java 17、Spring Boot 4.0、MyBatis、MySQL 8.0、Flyway。数据库设计见上
   "title": "城市公园散步",
   "description": "从南门步行至湖边",
   "routeKind": "NORMAL",
-  "recommendedMinutes": 60,
   "checkinBonusPoints": 0,
   "points": [
     {"provider":"AMAP","poiId":"B000000001","description":"入口处集合","imageUrl":null},

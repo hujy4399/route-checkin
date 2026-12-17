@@ -7,7 +7,7 @@
   const sidebar = document.querySelector('#sidebar');
   const authDialog = document.querySelector('#auth-dialog');
   const detailDialog = document.querySelector('#detail-dialog');
-  const state = { view: 'routes', me: null, routes: [], products: [], points: [], keywords: [], selectedPoints: [], selectedKeywords: [], favoriteRouteIds: new Set(), page: 0, size: 9, sort: 'newest', totalPages: 0, totalRoutes: 0, query: '', keyword: '', authMode: 'login', map: null, mapMarker: null };
+  const state = { view: 'routes', me: null, routes: [], products: [], points: [], keywords: [], selectedPoints: [], selectedKeywords: [], favoriteRouteIds: new Set(), page: 0, size: 10, sort: 'newest', totalPages: 0, totalRoutes: 0, query: '', keyword: '', authMode: 'login', map: null, mapMarker: null };
   let routeRequest = 0, routeObserver = null, routeLoading = false;
   let toastTimer, publishRouteMap, detailMap, detailRouteMap, stopSearch;
   let draftCoverUrl = '', draftPreview = '', activeDetailId = null, reviewMode = false;
@@ -150,15 +150,18 @@
     const form = document.querySelector('#publish-form'); if (!form) return;
     const official = form.elements.routeKind.value === 'OFFICIAL_EVENT';
     const funded = !official && form.elements.bountyEnabled.checked;
-    document.querySelector('#official-reward-button')?.classList.toggle('hidden',!official);
+    document.querySelector('#reward-section-title').textContent = official ? '活动积分' : '积分悬赏';
     const reward = form.elements.checkinBonusPoints;
     document.querySelector('#event-fields').classList.toggle('hidden', !official);
-    document.querySelector('#bounty-option').classList.toggle('hidden', official);
+    form.elements.bountyEnabled.hidden = official;
+    document.querySelector('.reward-panel').hidden = !official && !funded;
     document.querySelector('#reward-fields').classList.toggle('hidden', !official && !funded);
     document.querySelector('#bounty-settings').classList.toggle('hidden', !funded);
-    document.querySelectorAll('#event-fields input').forEach(el => { el.required = official; });
+    document.querySelectorAll('#event-fields input').forEach(el => { el.required = official; el.disabled = !official; });
     reward.required = official || funded; reward.min = official || funded ? '1' : '0';
-    if (!official && !funded) reward.value = '0'; else if (!Number(reward.value)) reward.value = official ? '100' : '10';
+    if ((official || funded) && !Number(reward.value)) reward.value = official ? '100' : '10';
+    reward.disabled = !official && !funded;
+    document.querySelector('#reward-days').disabled = !funded;
     document.querySelector('#reward-label').innerHTML = '<span class="required-mark">*</span>每人积分';
     document.querySelector('#reward-help').textContent = official ? '由平台发放，不扣发布者余额；发布者自己的打卡不发积分。' : '按份数预扣总额，前几位在截止时间前打卡的其他用户领取，领完或到期后仍可打卡但不发悬赏。';
     for (const key of ['rewardTotalSlots','rewardDeadline']) { form.elements[key].required = funded; form.elements[key].disabled = !funded; }
@@ -167,6 +170,8 @@
   function updateBountyBudget() {
     const form = document.querySelector('#publish-form'), box = document.querySelector('#bounty-budget'); if (!form || !box) return;
     const total = Number(form.elements.checkinBonusPoints.value) * Number(form.elements.rewardTotalSlots.value);
+    const summary=document.querySelector('#reward-summary');
+    if(summary)summary.textContent=`${num(form.elements.rewardTotalSlots.value)} 个名额 · 每人 ${num(form.elements.checkinBonusPoints.value)} 积分`;
     box.textContent = `本次悬赏总额：${num(total)} 积分；当前可用：${num(state.me?.pointsBalance)} 积分。${editingRoute ? '只改内容不重扣，更改悬赏设置会先退旧余额，再按新设置预扣。' : '提交时一次性扣除，审核拒绝、关闭或到期后，未领部分退回。'}`;
   }
   function bountyDescription(route) {
@@ -256,25 +261,24 @@
     }
   }
 
-  function defaultRouteCover(route) {
-    const subject = [route.title, route.description, ...(route.keywords || [])].join(' ').toLowerCase();
-    if (/高校|大学|校园|未名湖|北大|学术/.test(subject)) return '/vendor/leaflet/city-trails/route-weiming.webp';
-    if (/胡同|街巷|四合院|老城|巷子|五道营/.test(subject)) return '/vendor/leaflet/city-trails/route-wudaoying.webp';
-    if (/天坛|祈年殿/.test(subject)) return '/vendor/leaflet/city-trails/route-tiantan.webp';
-    if (/北海|白塔|公园|湖畔|园林|自然/.test(subject)) return '/vendor/leaflet/city-trails/route-beihai.webp';
-    return '/vendor/leaflet/city-trails/route-jingshan.webp';
+  function coverMarkup(url, alt, glyph) {
+    const image = safeImage(url);
+    const placeholder = `<span class="cover-placeholder"${image ? ' hidden' : ''} aria-hidden="true">${icon(glyph)}</span>`;
+    return image ? `<img src="${h(image)}" alt="${h(alt)}" loading="lazy" onerror="this.hidden=true;this.nextElementSibling.hidden=false">${placeholder}` : placeholder;
   }
 
   function routeCard(r) {
     const routeId = Number(r.routeId);
-    const cover = safeImage(r.coverUrl) || defaultRouteCover(r);
+    const cover = coverMarkup(r.coverUrl, r.title, 'route');
+    if (r.routeStatus && r.routeStatus !== 'PUBLISHED') {
+      return `<article class="route-card"><div class="route-photo">${cover}</div><div class="route-body"><strong>${h(r.title)}</strong><span class="personal-status">${h(status(r.routeStatus))}</span></div></article>`;
+    }
     const official = r.routeKind === 'OFFICIAL_EVENT'
-      ? `<span class="route-cover-badge"><span aria-hidden="true">★</span> 官方活动</span>` : '';
+      ? `<span class="route-cover-badge">官方活动</span>` : '';
     const tags = (r.keywords || []).length
       ? `<span class="route-card-tags" aria-label="路线标签">${r.keywords.slice(0, 3).map(keyword => `<span>${h(keyword)}</span>`).join('')}${r.keywords.length > 3 ? `<span class="route-card-tag-more">+${r.keywords.length - 3}</span>` : ''}</span>` : '';
     const favorited = state.favoriteRouteIds.has(routeId);
-    const description = r.description || `${num(r.recommendedMinutes)} 分钟的城市漫游`;
-    return `<article class="route-card" data-route-open="${routeId}" tabindex="0" aria-label="查看路线：${h(r.title)}"><div class="route-photo"><button type="button" class="route-photo-open" data-action="detail" data-id="${routeId}" aria-label="查看路线：${h(r.title)}"><img src="${h(cover)}" alt="${h(r.title)}路线摄影封面" loading="lazy">${official}</button></div><div class="route-body"><button type="button" class="route-title" data-action="detail" data-id="${routeId}" title="${h(r.title)}">${h(r.title)}</button><p class="route-description">${h(description)}</p>${tags}<div class="route-byline"><span>${h(r.publisherNickname || '匿名用户')}</span><span>${icon('clock')}${num(r.recommendedMinutes)} 分钟</span></div><div class="route-meta route-interaction-buttons" aria-label="路线互动"><button type="button" class="route-like ${state.likedRouteIds?.has(routeId)?'selected':''}" data-action="card-like" data-id="${routeId}" aria-pressed="${!!state.likedRouteIds?.has(routeId)}">${icon('heart')}<span>点赞 ${num(r.likeCount)}</span></button><button type="button" class="route-save ${favorited?'selected':''}" data-action="card-save" data-id="${routeId}" aria-pressed="${favorited}">${icon('star')}<span>收藏 ${num(r.favoriteCount)}</span></button><button type="button" class="route-check ${state.checkedRouteIds?.has(routeId)?'selected':''}" data-action="checkin" data-id="${routeId}" ${state.checkedRouteIds?.has(routeId)?'disabled':''}>${icon('check')}<span>${state.checkedRouteIds?.has(routeId)?'已打卡':checkinLabel(r,false)} ${num(r.checkinCount)}</span></button></div></div></article>`;
+    return `<article class="route-card" data-route-open="${routeId}" tabindex="0" aria-label="查看路线：${h(r.title)}"><div class="route-photo"><button type="button" class="route-photo-open" data-action="detail" data-id="${routeId}" aria-label="查看路线：${h(r.title)}">${cover}${official}</button></div><div class="route-body"><button type="button" class="route-title" data-action="detail" data-id="${routeId}" title="${h(r.title)}">${h(r.title)}</button>${r.description?`<p class="route-description">${h(r.description)}</p>`:''}${tags}<div class="route-meta route-interaction-buttons" aria-label="路线互动"><button type="button" class="route-like ${state.likedRouteIds?.has(routeId)?'selected':''}" data-action="card-like" data-id="${routeId}" aria-pressed="${!!state.likedRouteIds?.has(routeId)}">${icon('heart')}<span>点赞 ${num(r.likeCount)}</span></button><button type="button" class="route-save ${favorited?'selected':''}" data-action="card-save" data-id="${routeId}" aria-pressed="${favorited}">${icon('star')}<span>收藏 ${num(r.favoriteCount)}</span></button><button type="button" class="route-check ${state.checkedRouteIds?.has(routeId)?'selected':''}" data-action="checkin" data-id="${routeId}" ${state.checkedRouteIds?.has(routeId)?'disabled':''}>${icon('check')}<span>${state.checkedRouteIds?.has(routeId)?'已打卡':checkinLabel(r,false)} ${num(r.checkinCount)}</span></button></div></div></article>`;
   }
 
   function routePageParams(page) {
@@ -345,7 +349,7 @@
     const heroSearchInput = hero.querySelector('input[name="q"]');
     if (document.activeElement !== heroSearchInput) heroSearchInput.value = state.query;
     root.innerHTML = heading('EXPLORE ROUTES', state.query ? '搜索结果' : '推荐路线', '', state.query ? `共 ${num(state.totalRoutes)} 条路线` : '') +
-      `<form id="search-form" class="route-filters"><label class="filter-field"><span>路线主题</span><select name="keyword" aria-label="按标签筛选"><option value="">全部标签</option>${keywords.map(k => `<option value="${h(k.keywordName)}" ${k.keywordName === state.keyword ? 'selected' : ''}>${h(k.keywordName)}</option>`).join('')}</select></label><label class="filter-field"><span>排列方式</span><select name="sort" aria-label="路线排序">${[['newest','最新发布'],['favorites','收藏最多'],['checkins','打卡最多'],['duration','时长最短']].map(([value,label]) => `<option value="${value}" ${state.sort === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label></form>` +
+      `<form id="search-form" class="route-filters"><label class="filter-field"><span>路线主题</span><select name="keyword" aria-label="按标签筛选"><option value="">全部标签</option>${keywords.map(k => `<option value="${h(k.keywordName)}" ${k.keywordName === state.keyword ? 'selected' : ''}>${h(k.keywordName)}</option>`).join('')}</select></label><label class="filter-field"><span>排列方式</span><select name="sort" aria-label="路线排序">${[['newest','最新发布'],['favorites','收藏最多'],['checkins','打卡最多']].map(([value,label]) => `<option value="${value}" ${state.sort === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label></form>` +
       (routes.length ? `<div id="route-list" class="card-grid route-library ${routes.length === 1 ? 'single-route' : routes.length === 2 ? 'two-routes' : ''}">${routes.map(routeCard).join('')}</div>` : empty('还没有符合条件的路线', '换个标签试试，或发布第一条路线。')) +
       `<form id="route-pagination" class="route-pagination"><button type="button" data-page="0" ${state.page===0?'disabled':''}>首页</button><button type="button" data-page="${state.page-1}" ${state.page===0?'disabled':''}>上一页</button><span>第 ${state.totalPages?state.page+1:0} / ${state.totalPages} 页</span><button type="button" data-page="${state.page+1}" ${state.page+1>=state.totalPages?'disabled':''}>下一页</button><button type="button" data-page="${state.totalPages-1}" ${state.page+1>=state.totalPages?'disabled':''}>末页</button><label>跳至<input name="page" type="number" min="1" max="${Math.max(1,state.totalPages)}" value="${state.page+1}" required></label><button ${!state.totalPages?'disabled':''}>跳转</button></form>`;
     routeLoading = false;
@@ -354,7 +358,7 @@
   document.addEventListener('submit', async e => { if(e.target.id==='route-pagination') { e.preventDefault(); try { await renderRoutes(Number(e.target.elements.page.value)-1); } catch(err) { showError(err); } } });
 
   function checkinLabel(r,own){if(r.routeKind==='OFFICIAL_EVENT')return '活动打卡';return !own&&Number(r.rewardTotalSlots)>0&&Number(r.rewardEscrowPoints)>=Number(r.checkinBonusPoints)&&new Date(r.rewardDeadline)>new Date()?'悬赏打卡':'普通打卡';}
-  function rewardDetail(r,own){if(r.routeKind==='OFFICIAL_EVENT')return `<section class="route-reward"><div><span>官方活动奖励</span><strong>${num(r.checkinBonusPoints)} <small>积分 / 人</small></strong></div><p>由平台发放${own?'，发布者本人打卡不领取奖励':''}</p></section>`;if(!Number(r.rewardTotalSlots))return '';const eligible=new Date(r.rewardDeadline)>new Date();const left=eligible?Math.max(0,Math.floor(Number(r.rewardEscrowPoints||0)/Math.max(1,Number(r.checkinBonusPoints)))):0;return `<section class="route-reward"><div><span>限量悬赏</span><strong>${num(r.checkinBonusPoints)} <small>积分 / 人</small></strong></div><dl><div><dt>剩余名额</dt><dd>${left} / ${num(r.rewardTotalSlots)}</dd></div><div><dt>截止时间</dt><dd>${h(date(r.rewardDeadline))}</dd></div></dl><p>${own?'发布者本人打卡不占名额、不领取悬赏':left?'按打卡顺序领取，名额用完后仍可普通打卡':'悬赏已结束，仍可普通打卡'}</p></section>`;}
+  function rewardDetail(r,own){if(r.routeKind==='OFFICIAL_EVENT')return `<section class="route-reward"><div><h3>官方活动奖励</h3><strong>${num(r.checkinBonusPoints)} <small>积分 / 人</small></strong></div><p>由平台发放${own?'，发布者本人打卡不领取奖励':''}</p></section>`;if(!Number(r.rewardTotalSlots))return '';const eligible=new Date(r.rewardDeadline)>new Date();const left=eligible?Math.max(0,Math.floor(Number(r.rewardEscrowPoints||0)/Math.max(1,Number(r.checkinBonusPoints)))):0;return `<section class="route-reward"><div><h3>限量悬赏</h3><strong>${num(r.checkinBonusPoints)} <small>积分 / 人</small></strong></div><dl><div><dt>剩余名额</dt><dd>${left} / ${num(r.rewardTotalSlots)}</dd></div><div><dt>截止时间</dt><dd>${h(date(r.rewardDeadline))}</dd></div></dl><p>${own?'发布者本人打卡不占名额、不领取悬赏':left?'按打卡顺序领取，名额用完后仍可普通打卡':'悬赏已结束，仍可普通打卡'}</p></section>`;}
   document.addEventListener('click',async e=>{const c=e.target.closest('[data-route-open]');if(!c||e.target.closest('button,a,input,select,textarea'))return;try{await showDetail(Number(c.dataset.routeOpen));}catch(err){showError(err);}});
   document.addEventListener('keydown',async e=>{if(!e.target.matches('[data-route-open]')||!['Enter',' '].includes(e.key))return;e.preventDefault();try{await showDetail(Number(e.target.dataset.routeOpen));}catch(err){showError(err);}});
   async function showDetail(id, admin = false) {
@@ -365,19 +369,28 @@
     const points = r.points || [];
     if (admin) reviewVersions[id] = r.version;
     const own = interaction.ownRoute;
-    document.querySelector('#detail-content').innerHTML = `<div class="detail-cover"><span class="eyebrow">路线 #${Number(r.routeId)}</span><h2>${h(r.title)}</h2></div><div class="detail-inner">
-      ${safeImage(r.coverUrl) ? `<img class="detail-image" src="${h(safeImage(r.coverUrl))}" alt="路线图片">` : ''}
-      <div class="detail-meta"><span class="pill">${r.routeKind === 'OFFICIAL_EVENT' ? '官方活动' : '普通路线'}</span><span class="pill">${num(r.recommendedMinutes)} 分钟</span>${(r.keywords || []).map(k => `<span class="pill"># ${h(k)}</span>`).join('')}</div>
-      ${r.description?`<section class="route-introduction"><h3>路线介绍</h3><p>${h(r.description)}</p></section>`:''}<div class="route-publisher"><span>发布者</span><strong>${h(r.publisherNickname||r.publisherId)}</strong>${admin?`<small>${h(r.publisherUsername||'')}</small>`:''}</div>
-      ${rewardDetail(r,own)}
-      ${(r.availableFrom||r.availableUntil)?`<div class="route-time"><span>打卡时间</span><strong>${r.availableFrom?h(date(r.availableFrom)):'不限'} — ${r.availableUntil?h(date(r.availableUntil)):'不限'}</strong></div>`:''}
-      ${admin ? `<p>状态：${h(status(r.routeStatus))} · 创建：${h(date(r.createdAt))} · 审核：${h(date(r.reviewedAt))}</p>` : `<p>♡ ${num(r.likeCount)} 点赞 · ☆ ${num(r.favoriteCount)} 收藏 · ✓ ${num(r.checkinCount)} 打卡</p>`}
-      <h3>路线地图</h3><div id="detail-map" class="map-canvas detail-map"></div><p id="detail-map-status" class="help"></p>
-      <h3>沿途点位</h3><div class="timeline">${points.map((p, i) => `<div class="timeline-row"><span class="timeline-dot">${i + 1}</span><div><strong>${i === 0 ? '起点' : i === points.length - 1 ? '终点' : '途经点'} · ${h(p.pointName)}</strong><small>${h(p.addressText || '')} · ${h(p.latitude)}, ${h(p.longitude)}</small>${p.note ? `<p>${h(p.note)}</p>` : ''}${p.stayMinutes != null ? `<small>停留 ${num(p.stayMinutes)} 分钟</small>` : ''}${p.pointDescription || p.description ? `<p class="route-description">${h(p.pointDescription || p.description)}</p>` : ''}${safeImage(p.imageUrl) ? `<img class="point-image" src="${h(safeImage(p.imageUrl))}" alt="${h(p.pointName)} 配图" loading="lazy">` : ''}</div></div>`).join('')}</div>
+    const cover = safeImage(r.coverUrl);
+    const author = r.publisherNickname || r.publisherId;
+    const official = r.routeKind === 'OFFICIAL_EVENT';
+    detailDialog.setAttribute('aria-labelledby', 'route-post-title');
+    document.querySelector('#detail-content').innerHTML = `<article class="route-post">
+      <header class="route-post-header">
+        <h2 id="route-post-title">${h(r.title)}</h2>
+        <div class="route-post-meta">${author ? `<span>${h(author)}${admin && r.publisherUsername ? ` <small>@${h(r.publisherUsername)}</small>` : ''}</span>` : ''}${r.publishedAt ? `<time datetime="${h(r.publishedAt)}">${h(date(r.publishedAt))}</time>` : ''}${official ? '<span class="route-post-official">官方活动</span>' : ''}</div>
+        ${r.keywords?.length ? `<ul class="route-post-tags" aria-label="路线主题">${r.keywords.map(k => `<li>${h(k)}</li>`).join('')}</ul>` : ''}
+      </header>
+      <div class="detail-inner route-post-body">
+      ${cover ? `<figure class="route-post-image"><img src="${h(cover)}" alt="${h(r.title)}的封面" onerror="this.parentElement.hidden=true"></figure>` : ''}
+      ${r.description ? `<section class="route-post-section"><h3>路线介绍</h3><p class="route-post-copy">${h(r.description)}</p></section>` : ''}
+      ${rewardDetail(r, own)}
+      ${r.availableFrom || r.availableUntil ? `<div class="route-post-time"><span>打卡时间</span><strong>${r.availableFrom ? h(date(r.availableFrom)) : '不限'} 至 ${r.availableUntil ? h(date(r.availableUntil)) : '不限'}</strong></div>` : ''}
+      ${admin ? `<dl class="route-post-audit"><div><dt>状态</dt><dd>${h(status(r.routeStatus))}</dd></div><div><dt>创建时间</dt><dd>${h(date(r.createdAt))}</dd></div><div><dt>审核时间</dt><dd>${h(date(r.reviewedAt))}</dd></div></dl>` : `<div class="route-post-counts" aria-label="路线互动数据"><span>${icon('heart')} ${num(r.likeCount)} 点赞</span><span>${icon('star')} ${num(r.favoriteCount)} 收藏</span><span>${icon('check')} ${num(r.checkinCount)} 打卡</span></div>`}
+      <section class="route-post-section"><h3>路线地图</h3><div id="detail-map" class="map-canvas detail-map"></div><p id="detail-map-status" class="help"></p></section>
+      <section class="route-post-section"><h3>沿途点位</h3><div class="timeline">${points.map((p, i) => `<div class="timeline-row"><span class="timeline-dot">${i + 1}</span><div><strong>${i === 0 ? '起点' : i === points.length - 1 ? '终点' : '途经点'} · ${h(p.pointName)}</strong><small>${h(p.addressText || '')} · ${h(p.latitude)}, ${h(p.longitude)}</small>${p.note ? `<p>${h(p.note)}</p>` : ''}${p.stayMinutes != null ? `<small>停留 ${num(p.stayMinutes)} 分钟</small>` : ''}${p.pointDescription || p.description ? `<p class="route-description">${h(p.pointDescription || p.description)}</p>` : ''}${safeImage(p.imageUrl) ? `<img class="point-image" src="${h(safeImage(p.imageUrl))}" alt="${h(p.pointName)} 配图" loading="lazy">` : ''}</div></div>`).join('')}</div></section>
       <div class="detail-actions">${admin ? (r.routeStatus === 'PENDING' ? button('通过审核', 'route-approve', id, 'primary-button') + button('拒绝', 'route-reject', id, 'danger-button') : '') :
         `${button(interaction.liked ? '♥ 已点赞 · 取消' : '♡ 点赞', interaction.liked ? 'unlike' : 'like', id, 'subtle-button') + button(interaction.favorited ? '★ 已收藏 · 取消' : '☆ 收藏', interaction.favorited ? 'unfavorite' : 'favorite', id, 'subtle-button')}
         <button type="button" class="primary-button ${interaction.checkedIn ? 'completed-stamp' : ''}" data-action="checkin" data-id="${id}" ${interaction.checkedIn ? 'disabled' : ''}>${interaction.checkedIn?'✓ 已打卡':checkinLabel(r,own)}</button>`}</div>
-      </div>`;
+      </div></article>`;
     if (!detailDialog.open) detailDialog.showModal();
     const map = await CityMaps.create('detail-map');
     if (!detailDialog.open || activeDetailId !== id) { map?.destroy(); return; }
@@ -434,17 +447,14 @@
     publishRouteMap?.update(selectedMapPoints());
   }
 
-  let rewardSnapshot=null;
-  function syncRewardSummary(){const f=document.querySelector('#publish-form');if(!f)return;const on=f.elements.bountyEnabled.checked;document.querySelector('#reward-summary').textContent=on?`${f.elements.rewardTotalSlots.value}个名额 · 每人${f.elements.checkinBonusPoints.value}积分`:'';document.querySelector('[data-publish-action="reward-remove"]').hidden=!on;}
   document.addEventListener('click', async e=>{
     const mode=e.target.closest('[data-cover-mode]');if(mode){const upload=mode.dataset.coverMode==='file';document.querySelector('#cover-file-pane').hidden=!upload;document.querySelector('#cover-url-pane').hidden=upload;document.querySelectorAll('[data-cover-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b===mode)));const f=document.querySelector('#publish-form');if(upload){f.elements.coverUrl.value='';draftCoverUrl='';}else{f.elements.coverFile.value='';if(draftPreview)URL.revokeObjectURL(draftPreview);draftPreview='';}previewCover();return;}
-    const b=e.target.closest('[data-publish-action]');if(!b)return;const f=document.querySelector('#publish-form'),d=document.querySelector('#reward-dialog');
-    switch(b.dataset.publishAction){
-      case 'search': document.querySelector('#publish-search').dispatchEvent(new Event('city-search'));break;
-      case 'reward-open':rewardSnapshot={enabled:f.elements.bountyEnabled.checked,points:f.elements.checkinBonusPoints.value,slots:f.elements.rewardTotalSlots.value,deadline:f.elements.rewardDeadline.value};if(f.elements.routeKind.value==='NORMAL')f.elements.bountyEnabled.checked=true;syncRewardFields();d.showModal();break;
-      case 'reward-cancel':if(rewardSnapshot){f.elements.bountyEnabled.checked=rewardSnapshot.enabled;f.elements.checkinBonusPoints.value=rewardSnapshot.points;f.elements.rewardTotalSlots.value=rewardSnapshot.slots;f.elements.rewardDeadline.value=rewardSnapshot.deadline;}syncRewardFields();syncRewardSummary();d.close();break;
-      case 'reward-save':for(const el of d.querySelectorAll('input:not(:disabled)')){if(!el.reportValidity())return;}if(f.elements.bountyEnabled.checked&&new Date(f.elements.rewardDeadline.value)<=new Date()){toast('请选择未来的截止时间',true);return;}syncRewardSummary();d.close();break;
-      case 'reward-remove':f.elements.bountyEnabled.checked=false;syncRewardFields();syncRewardSummary();break;
+    const button=e.target.closest('[data-publish-action]');
+    if(!button)return;
+    const action=button.dataset.publishAction;
+    if(action==='search'){
+      document.querySelector('#publish-search').dispatchEvent(new Event('city-search'));
+
     }
   });
   document.addEventListener('change',e=>{if(e.target.id==='reward-days'&&e.target.value){const days=Number(e.target.value);if(!e.target.reportValidity())return;const dt=new Date(Date.now()+days*86400000);dt.setMinutes(dt.getMinutes()-dt.getTimezoneOffset());document.querySelector('#publish-form').elements.rewardDeadline.value=dt.toISOString().slice(0,16);}});
@@ -472,13 +482,12 @@
       <div class="two-col publish-layout"><div class="panel"><h3>路线信息</h3><form id="publish-form" class="form-grid">
       <label class="wide"><span class="field-title"><span class="required-mark">*</span>路线名称</span><input name="title" required maxlength="120" placeholder="例如：老城午后漫步"></label>
       <label class="wide">简要介绍<textarea name="description" maxlength="5000" placeholder="沿途风景、行程建议、注意事项…"></textarea></label>
-      <label>推荐时长（分钟）<input name="recommendedMinutes" type="number" min="1" max="100000" placeholder="默认60分钟"></label>
       <label><span class="field-title"><span class="required-mark">*</span>路线类型</span><select name="routeKind" id="route-kind" required><option value="NORMAL">普通路线</option>${official ? '<option value="OFFICIAL_EVENT">官方限时活动</option>' : ''}</select></label>
       <details class="wide publish-section"><summary>路线配图</summary><div class="cover-picker"><label>图片网址<input name="coverUrl" aria-label="图片网址" type="url" maxlength="500" placeholder="https://..."></label><label>或上传图片（PNG/JPEG，最大5MB）<input name="coverFile" id="cover-file" type="file" accept="image/png,image/jpeg"></label><div id="cover-preview" class="cover-preview"></div><button class="text-button" type="button" data-action="clear-cover">移除配图</button></div></details>
       <details class="wide publish-section"><summary>路线标签</summary><div class="chips" id="keyword-chips"></div></details>
-      <div id="bounty-option" class="wide reward-setting"><input type="checkbox" name="bountyEnabled" id="bounty-enabled" hidden><span>积分悬赏</span><button type="button" class="primary-button" data-publish-action="reward-open">设置</button><span id="reward-summary"></span><button type="button" class="text-button" data-publish-action="reward-remove">取消悬赏</button></div>
-      <dialog id="reward-dialog" class="modal reward-dialog"><h2>积分设置</h2><div id="reward-fields" class="wide hidden"><label><span id="reward-label" class="field-title"><span class="required-mark">*</span>每人积分</span><input name="checkinBonusPoints" type="number" min="0" max="1000" value="0"></label><p id="reward-help" hidden></p><div id="bounty-settings" class="form-grid hidden"><label><span class="field-title"><span class="required-mark">*</span>打卡名额</span><input name="rewardTotalSlots" type="number" min="1" max="10000" step="1" value="5" disabled></label><label>有效天数<input id="reward-days" type="number" min="1" max="365" placeholder="设置后计算截止时间"></label><label class="wide"><span class="field-title"><span class="required-mark">*</span>截止时间</span><input name="rewardDeadline" type="datetime-local" disabled></label><p id="bounty-budget" class="help wide"></p></div></div><div class="reward-dialog-actions"><button type="button" class="subtle-button" data-publish-action="reward-cancel">取消</button><button type="button" class="primary-button" data-publish-action="reward-save">保存</button></div></dialog>
-      <button id="official-reward-button" type="button" class="subtle-button wide hidden" data-publish-action="reward-open">设置活动积分</button>
+      <section class="wide publish-section reward-section"><label class="reward-toggle"><input type="checkbox" role="switch" name="bountyEnabled" id="bounty-enabled"><span id="reward-section-title">积分悬赏</span></label><div class="reward-panel" hidden>
+      <div id="reward-fields" class="wide hidden"><label><span id="reward-label" class="field-title"><span class="required-mark">*</span>每人积分</span><input name="checkinBonusPoints" type="number" min="0" max="1000" value="0"></label><p id="reward-help" hidden></p><div id="bounty-settings" class="form-grid hidden"><label><span class="field-title"><span class="required-mark">*</span>打卡名额</span><input name="rewardTotalSlots" type="number" min="1" max="10000" step="1" value="5" disabled></label><label>有效天数<input id="reward-days" type="number" min="1" max="365" placeholder="设置后计算截止时间"></label><label class="wide"><span class="field-title"><span class="required-mark">*</span>截止时间</span><input name="rewardDeadline" type="datetime-local" disabled></label><p id="reward-summary" class="reward-summary wide"></p><p id="bounty-budget" class="help wide"></p></div></div>
+      </div></section>
       <div id="event-fields" class="wide form-grid hidden"><label><span class="field-title"><span class="required-mark">*</span>开始时间</span><input name="availableFrom" type="datetime-local"></label><label><span class="field-title"><span class="required-mark">*</span>结束时间</span><input name="availableUntil" type="datetime-local"></label></div>
       <button class="primary-button wide" type="submit">${edit ? '保存修改并重新提交审核' : '提交路线审核 ↗'}</button></form></div>
       <div class="panel"><h3>选择沿途点位</h3><div class="poi-search"><div class="publish-search-bar"><input id="publish-search" aria-label="搜索地点" autocomplete="off" placeholder="输入城市和地点名称"><button type="button" data-publish-action="search">搜索地点</button></div><div id="publish-results" class="search-results" role="listbox" aria-label="地点搜索结果"></div></div>
@@ -486,8 +495,6 @@
       <div id="selected-points" class="selected-list"></div>
       </div></div>`;
     tagMarkup(); syncRewardFields();
-    syncRewardSummary();
-    document.querySelector('#reward-dialog').addEventListener('cancel',e=>{e.preventDefault();document.querySelector('[data-publish-action="reward-cancel"]').click();});
     const map = await CityMaps.create('publish-map');
     if (state.view !== 'publish') { map?.destroy(); return; }
     state.map = map;
@@ -497,7 +504,7 @@
       { selectableOnly: true, onError: message => toast(message, true) });
     if (edit) {
       const form = document.querySelector('#publish-form');
-      for (const key of ['title', 'description', 'recommendedMinutes', 'checkinBonusPoints']) form.elements[key].value = edit[key] ?? '';
+      for (const key of ['title', 'description', 'checkinBonusPoints']) form.elements[key].value = edit[key] ?? '';
       if (edit.routeKind === 'OFFICIAL_EVENT' && !official) {
         const option = new Option('官方限时活动（需官方角色）', 'OFFICIAL_EVENT'); form.elements.routeKind.add(option);
       }
@@ -519,7 +526,7 @@
       const previousLabels = edit.keywordIds || state.keywords.filter(k => edit.keywords.includes(k.keywordName)).map(k => Number(k.keywordId));
       state.selectedKeywords = previousLabels.filter(id => state.keywords.some(k => Number(k.keywordId) === Number(id)));
       if (state.selectedKeywords.length !== previousLabels.length) document.querySelector('#keyword-chips').insertAdjacentHTML('beforebegin', '<p class="help">原路线有已停用标签，已取消选择，请选择可用标签后提交。</p>');
-      selectedPointMarkup(); tagMarkup();syncRewardSummary();
+      selectedPointMarkup(); tagMarkup();
     }
   }
 
@@ -547,9 +554,9 @@
   const rankingKinds={points:['热门点位榜','pointName','次打卡'],routes:['路线收藏榜','title','次收藏'],users:['用户积分榜','nickname','积分']};
   async function renderRankings(){
     clearMap();const version=++rankingVersion;root.innerHTML=heading('','城市榜单')+`<section id="ranking-map-host" class="ranking-map-host"></section><section class="ranking-board" data-ranking-kind="${rankingTab}"><div class="ranking-tabs" role="tablist" aria-label="城市榜单">${Object.entries(rankingKinds).map(([key,v])=>`<button id="rank-tab-${key}" type="button" role="tab" aria-controls="ranking-content" aria-selected="${rankingTab===key}" data-ranking-tab="${key}">${icon(key==='points'?'pin':key==='routes'?'route':'coin')}<span>${h(v[0])}</span></button>`).join('')}</div><div id="ranking-content" role="tabpanel" aria-labelledby="rank-tab-${rankingTab}">正在加载…</div></section>`;
-    try{const rows=await api('/rankings/'+rankingTab,{auth:false});if(version!==rankingVersion||state.view!=='rankings')return;rankingRows=rows;await Promise.all(rows.map(async r=>{if(rankingTab!=='points')return;try{const g=await galleryFor(r);r.thumbnail=g.entries?.find(x=>safeImage(x.imageUrl))?.imageUrl;}catch(_){}}));if(version!==rankingVersion||state.view!=='rankings')return;drawRankings();await renderMap(document.querySelector('#ranking-map-host'));}catch(err){if(version===rankingVersion&&state.view==='rankings')document.querySelector('#ranking-content').innerHTML=empty(err.message);}
+    try{const rows=await api('/rankings/'+rankingTab,{auth:false});if(version!==rankingVersion||state.view!=='rankings')return;rankingRows=rows;drawRankings();await renderMap(document.querySelector('#ranking-map-host'));}catch(err){if(version===rankingVersion&&state.view==='rankings')document.querySelector('#ranking-content').innerHTML=empty(err.message);}
   }
-  function drawRankings(){const [label,field,unit]=rankingKinds[rankingTab];const max=Math.max(1,...rankingRows.map(r=>Number(r.score)));document.querySelector('#ranking-content').innerHTML=rankingRows.length?`<div class="ranking-column-head"><span>排名</span><span>${rankingTab==='points'?'点位':rankingTab==='routes'?'路线':'用户'}</span><span>${rankingTab==='users'?'积分':'热度'}</span><span></span></div>${rankingRows.map((r,i)=>`<div class="ranking-entry"><div class="ranking-line"><span class="ranking-place place-${i+1}">${String(i+1).padStart(2,'0')}</span><div class="ranking-subject">${rankingTab==='points'&&safeImage(r.thumbnail)?`<img class="ranking-poi-thumb" src="${h(safeImage(r.thumbnail))}" alt="">`:''}<strong>${h(r[field])}</strong><div class="ranking-meter" role="img" aria-label="${h(r[field])} ${num(r.score)} ${unit}"><span style="width:${Math.max(0,Number(r.score))/max*100}%"></span></div></div><span class="ranking-value">${num(r.score)}<small>${unit}</small></span>${rankingTab==='routes'?`<button class="subtle-button" data-action="detail" data-id="${Number(r.routeId)}">查看路线</button>`:rankingTab==='points'?`<button class="subtle-button" data-ranking-point="${i}" aria-expanded="false" aria-controls="ranking-links-${i}">地图查看</button>`:'<span></span>'}</div>${rankingTab==='points'?`<div id="ranking-links-${i}" class="ranking-links" hidden></div>`:''}</div>`).join('')}`:empty('榜单暂无数据');}
+  function drawRankings(){const [label,field,unit]=rankingKinds[rankingTab];const max=Math.max(1,...rankingRows.map(r=>Number(r.score)));document.querySelector('#ranking-content').innerHTML=rankingRows.length?`<div class="ranking-column-head"><span>排名</span><span>${rankingTab==='points'?'点位':rankingTab==='routes'?'路线':'用户'}</span><span>${rankingTab==='users'?'积分':'热度'}</span><span></span></div>${rankingRows.map((r,i)=>`<div class="ranking-entry"><div class="ranking-line"><span class="ranking-place place-${i+1}">${String(i+1).padStart(2,'0')}</span><div class="ranking-subject"><strong>${h(r[field])}</strong><div class="ranking-meter" role="img" aria-label="${h(r[field])} ${num(r.score)} ${unit}"><span style="width:${Math.max(0,Number(r.score))/max*100}%"></span></div></div><span class="ranking-value">${num(r.score)}<small>${unit}</small></span>${rankingTab==='routes'?`<button class="subtle-button" data-action="detail" data-id="${Number(r.routeId)}">查看路线</button>`:rankingTab==='points'?`<button class="subtle-button" data-ranking-point="${i}" aria-expanded="false" aria-controls="ranking-links-${i}">地图查看</button>`:'<span></span>'}</div>${rankingTab==='points'?`<div id="ranking-links-${i}" class="ranking-links" hidden></div>`:''}</div>`).join('')}`:empty('榜单暂无数据');}
   document.addEventListener('click',async e=>{const tab=e.target.closest('[data-ranking-tab]');if(tab){rankingTab=tab.dataset.rankingTab;await renderRankings();return;}const b=e.target.closest('[data-ranking-point]');if(!b)return;const row=rankingRows[Number(b.dataset.rankingPoint)];if(!row)return;b.disabled=true;try{await showPoiRoutes(row);document.querySelector('#ranking-map-host')?.scrollIntoView({behavior:reducedMotion.matches?'auto':'smooth',block:'start'});}finally{b.disabled=false;}});
 
 
@@ -612,15 +619,35 @@
   }
 
   let myTab='routes',myFilter='',myQuery='',myPage=0,myData={};
-  const myTabs={routes:'我的路线',orders:'兑换记录',favorites:'我的收藏',likes:'点赞记录',checkins:'打卡记录'};
+  const myTabs={routes:'我的路线',checkins:'打卡记录',orders:'兑换记录',likes:'我的点赞',favorites:'我的收藏'};
   async function renderMy(){if(!needLogin())return;await refreshMe();const [routes,orders,interactions]=await Promise.all([api('/my/routes'),api('/my/redemptions'),api('/my/interactions')]);if(state.view!=='my')return;myData={routes,orders,...interactions};
+    state.favoriteRouteIds=new Set((interactions.favorites||[]).map(r=>Number(r.routeId)));
+    state.likedRouteIds=new Set((interactions.likes||[]).map(r=>Number(r.routeId)));
+    state.checkedRouteIds=new Set((interactions.checkins||[]).map(r=>Number(r.routeId)));
     root.innerHTML=heading('','个人中心')+`<section class="profile-header"><div class="profile-avatar">${h((state.me.nickname||state.me.username).slice(0,1))}</div><div><h2>${h(state.me.nickname||state.me.username)}</h2><span class="profile-account">登录账号：${h(state.me.username)}</span><div class="profile-roles">${(state.me.roles||[]).map(r=>`<span>${h(({ADMIN:'管理员',OFFICIAL:'官方人员',USER:'普通用户'})[r]||r)}</span>`).join('')}</div></div><div class="profile-balance">${icon('coin')}<strong>${num(state.me.pointsBalance)}</strong><span>积分</span></div></section><section class="personal-board"><div class="personal-tabs" role="tablist">${Object.entries(myTabs).map(([key,title])=>`<button type="button" role="tab" data-my-tab="${key}" aria-selected="${myTab===key}" aria-controls="personal-content">${title}<small>${(myData[key]||[]).length}</small></button>`).join('')}</div><div class="personal-toolbar"><label>状态<select id="my-filter"></select></label><form id="my-search"><input name="q" aria-label="搜索个人记录" value="${h(myQuery)}" placeholder="搜索当前记录"><button class="subtle-button">搜索</button></form><button class="primary-button" data-view="publish">发布路线</button></div><div id="personal-content" role="tabpanel"></div><div id="my-pagination"></div></section>`;drawMy();
   }
   function drawMy(){const rows=myData[myTab]||[],isOrder=myTab==='orders';const filter=document.querySelector('#my-filter');const states=[...new Set(rows.map(r=>isOrder?r.orderStatus:r.routeStatus))];filter.innerHTML='<option value="">全部状态</option>'+states.map(v=>`<option value="${h(v)}" ${myFilter===v?'selected':''}>${h(status(v))}</option>`).join('');if(!states.includes(myFilter))myFilter='';const matched=rows.filter(r=>(!myFilter||(isOrder?r.orderStatus:r.routeStatus)===myFilter)&&String(isOrder?r.productName:r.title).toLowerCase().includes(myQuery.toLowerCase()));const pages=Math.ceil(matched.length/10);myPage=Math.max(0,Math.min(myPage,Math.max(0,pages-1)));const items=matched.slice(myPage*10,(myPage+1)*10);
-    document.querySelector('#personal-content').innerHTML=items.length?table([isOrder?'商品 / 订单':'路线',isOrder?'兑换时间':'记录时间','状态',isOrder?'领取信息':'操作'],items.map(r=>{
-      const published=r.routeStatus==='PUBLISHED';const actions=isOrder?(r.orderStatus==='PENDING_PICKUP'?button('取消兑换','cancel-order',r.redemptionId):''):((published?button('查看路线','detail',r.routeId):'')+(myTab==='routes'?button('编辑','edit-route',r.routeId)+(published?button('关闭','close-route',r.routeId):''):'')+(myTab==='favorites'?button('取消收藏','unfavorite',r.routeId):myTab==='likes'?button('取消点赞','unlike',r.routeId):''));
-      return `<tr><td><div class="personal-item"><img src="${h(safeImage(isOrder?r.imageUrl:r.coverUrl)||defaultRouteCover(r))}" alt="" loading="lazy"><div><strong>${h(isOrder?r.productName:r.title)}</strong><small>${isOrder?`订单 #${h(r.redemptionId)} · ${num(r.quantity)} 件 · ${num(Number(r.unitPoints)*Number(r.quantity))} 积分`:''}</small></div></div></td><td>${h(date(isOrder?r.redeemedAt:myTab==='routes'?r.createdAt:r.interactedAt))}</td><td><span class="personal-status status-${h(isOrder?r.orderStatus:r.routeStatus)}">${h(status(isOrder?r.orderStatus:r.routeStatus))}</span></td><td>${isOrder&&r.orderStatus==='PENDING_PICKUP'?`<span class="pickup-code">领取码 ${h(r.pickupCode||'待生成')}</span>`:''}<div class="personal-actions">${actions}</div></td></tr>`;
-    })):empty('暂无匹配记录');
+    const content = document.querySelector('#personal-content');
+    const cards = myTab === 'favorites' || myTab === 'likes';
+    content.classList.toggle('personal-card-view', cards);
+    content.classList.toggle('personal-order-view', isOrder);
+    if (!items.length) {
+      content.innerHTML = empty('暂无匹配记录');
+    } else if (cards) {
+      content.innerHTML = `<div class="card-grid route-library">${items.map(routeCard).join('')}</div>`;
+    } else if (isOrder) {
+      content.innerHTML = table(['商品','订单号','数量','积分','兑换时间','状态','领取信息'], items.map(order => {
+        const pending = order.orderStatus === 'PENDING_PICKUP';
+        return `<tr><td><div class="personal-item"><div class="personal-thumb">${coverMarkup(order.imageUrl, '', 'bag')}</div><strong>${h(order.productName)}</strong></div></td><td>#${h(order.redemptionId)}</td><td>${num(order.quantity)} 件</td><td>${num(Number(order.unitPoints)*Number(order.quantity))}</td><td>${h(date(order.redeemedAt))}</td><td><span class="personal-status status-${h(order.orderStatus)}">${h(status(order.orderStatus))}</span></td><td>${pending?`<span class="pickup-code">领取码 ${h(order.pickupCode||'待生成')}</span>${button('取消兑换','cancel-order',order.redemptionId)}`:''}</td></tr>`;
+      }));
+    } else {
+      content.innerHTML = table(['路线',myTab==='checkins'?'打卡时间':'创建时间','状态','操作'], items.map(route => {
+        const published = route.routeStatus === 'PUBLISHED';
+        const actions = published ? button('查看路线','detail',route.routeId) : '';
+        const manage = myTab==='routes' ? button('编辑','edit-route',route.routeId)+(published?button('关闭','close-route',route.routeId):'') : '';
+        return `<tr><td><div class="personal-item"><div class="personal-thumb">${coverMarkup(route.coverUrl,'','route')}</div><strong>${h(route.title)}</strong></div></td><td>${h(date(myTab==='routes'?route.createdAt:route.interactedAt))}</td><td><span class="personal-status status-${h(route.routeStatus)}">${h(status(route.routeStatus))}</span></td><td><div class="personal-actions">${actions}${manage}</div></td></tr>`;
+      }));
+    }
     document.querySelector('#my-pagination').innerHTML=`<span>共 ${matched.length} 条</span><button type="button" data-my-page="${myPage-1}" ${myPage===0?'disabled':''}>上一页</button><span>${pages?myPage+1:0} / ${pages}</span><button type="button" data-my-page="${myPage+1}" ${myPage+1>=pages?'disabled':''}>下一页</button>`;
   }
   document.addEventListener('click',async e=>{const entry=e.target.closest('[data-my-orders]');if(entry){myTab='orders';myFilter='';myQuery='';myPage=0;await navigate('my');return;}const t=e.target.closest('[data-my-tab]');if(t){myTab=t.dataset.myTab;myFilter='';myPage=0;document.querySelectorAll('[data-my-tab]').forEach(b=>b.setAttribute('aria-selected',String(b===t)));drawMy();}const p=e.target.closest('[data-my-page]');if(p){myPage=Number(p.dataset.myPage);drawMy();}});
@@ -628,12 +655,46 @@
   document.addEventListener('submit',e=>{if(e.target.id==='my-search'){e.preventDefault();myQuery=e.target.elements.q.value.trim();myPage=0;drawMy();}});
 
   function table(headers, rows) { return `<div class="table-wrap"><table class="data-table"><thead><tr>${headers.map(x => `<th>${h(x)}</th>`).join('')}</tr></thead><tbody>${rows.join('') || `<tr><td colspan="${headers.length}">暂无数据</td></tr>`}</tbody></table></div>`; }
+  function adminState(value) {
+    return `<span class="personal-status status-${h(value)}">${h(status(value))}</span>`;
+  }
+
+  function pendingUserTable(users) {
+    return table(['ID', '账号', '昵称', '状态', '注册时间', '操作'], users.map(user => `
+      <tr><td>${num(user.userId)}</td><td>${h(user.username)}</td><td>${h(user.nickname)}</td>
+      <td>${adminState(user.accountStatus)}</td><td>${h(date(user.registeredAt))}</td>
+      <td>${button('通过', 'user-approve', user.userId)}${button('拒绝', 'user-reject', user.userId)}</td></tr>`));
+  }
+
+  function pendingRouteTable(routes) {
+    return table(['路线', '发布者', '提交时间', '操作'], routes.map(route => `
+      <tr><td><div class="admin-route-preview">
+        <div class="admin-route-cover">${coverMarkup(route.coverUrl, '', 'route')}</div>
+        <div><strong>${h(route.title)}</strong>${route.description ? `<p>${h(route.description)}</p>` : ''}</div>
+      </div></td><td>${h(route.publisherNickname || `#${route.publisherId}`)}</td><td>${h(date(route.createdAt))}</td>
+      <td>${button('查看完整信息', 'review-detail', route.routeId)}${button('通过', 'route-approve', route.routeId)}${button('拒绝', 'route-reject', route.routeId)}</td></tr>`));
+  }
+
+  function adminProductTable(products) {
+    return table(['商品', '积分价格', '库存', '状态', '操作'], products.map(product => `
+      <tr><td>${h(product.productName)}</td><td>${num(product.pointsPrice)}</td><td>${num(product.stockQuantity)}</td>
+      <td>${adminState(product.productStatus)}</td><td>${button('补货', 'restock', product.productId)}${product.productStatus !== 'OFF_SALE' ? button('下架', 'off-sale', product.productId) : ''}</td></tr>`));
+  }
+
+  function adminOrderTable(orders) {
+    return table(['订单号', '用户', '商品', '数量', '积分消耗', '兑换时间', '状态', '操作'], orders.map(order => `
+      <tr><td>#${h(order.redemptionId)}</td><td>${h(order.nickname)}</td><td>${h(order.productName)}</td>
+      <td>${num(order.quantity)}</td><td>${num(Number(order.unitPointsSnapshot)*Number(order.quantity))}</td>
+      <td>${h(date(order.redeemedAt))}</td><td>${adminState(order.orderStatus)}</td>
+      <td>${order.orderStatus === 'PENDING_PICKUP' ? button('确认发放', 'fulfill', order.redemptionId) : ''}</td></tr>`));
+  }
+
   async function renderAdmin() {
     if (!state.me?.roles?.includes('ADMIN')) return;
     const [pendingUsers, pendingRoutes, users, products, orders, labels, points] = await Promise.all(['/admin/users/pending', '/admin/routes/pending', '/admin/users', '/admin/products', '/admin/redemptions', '/admin/keywords', '/admin/map-points'].map(path => api(path)));
     if (state.view !== 'admin') return;
     reviewVersions = Object.fromEntries(pendingRoutes.map(r => [r.routeId, r.version]));
-    root.innerHTML = heading('ADMIN WORKSPACE', '管理中心', '审核、积分和商城运营。') + `<div class="admin-stack"><div class="two-col"><div class="panel"><h3>待审核用户 · ${pendingUsers.length}</h3>${table(['账号 / ID', '昵称 / 状态', '注册时间', '操作'], pendingUsers.map(u => `<tr><td>${h(u.username)} / #${num(u.userId)}</td><td>${h(u.nickname)} · ${h(status(u.accountStatus))}</td><td>${h(date(u.registeredAt))}</td><td>${button('通过', 'user-approve', u.userId)}${button('拒绝', 'user-reject', u.userId)}</td></tr>`))}</div><div class="panel"><h3>待审核路线 · ${pendingRoutes.length}</h3>${table(['路线', '发布者 ID', '操作'], pendingRoutes.map(r => `<tr><td>${h(r.title)}</td><td>${h(r.publisherId)}</td><td>${button('查看完整信息', 'review-detail', r.routeId)}${button('通过', 'route-approve', r.routeId)}${button('拒绝', 'route-reject', r.routeId)}</td></tr>`))}</div></div><div class="admin-actions"><div class="panel"><h3>添加标签</h3><form id="keyword-form" class="inline-form"><label>标签<input name="name" required maxlength="50" placeholder="例如：自然风景"></label><button class="primary-button">添加</button></form></div><div class="panel"><h3>添加商品</h3><form id="product-form" class="form-grid"><label>名称<input name="name" required maxlength="120"></label><label>积分价格<input name="pointsPrice" type="number" min="1" required></label><label>库存<input name="stock" type="number" min="0" required></label><label>描述<input name="description"></label><details class="wide publish-section"><summary>商品配图</summary><label>图片网址<input name="imageUrl" type="url" placeholder="https://..."></label><label>或上传图片（PNG/JPEG，最大5MB）<input name="imageFile" type="file" accept="image/png,image/jpeg"></label></details><button class="primary-button wide">上架商品</button></form></div></div><div class="panel"><h3>用户管理</h3>${table(['昵称','登录账号','状态','角色','注册时间','操作'], users.map(u=>`<tr><td><strong>${h(u.nickname)}</strong></td><td>${h(u.username)}</td><td><span class="personal-status status-${h(u.accountStatus)}">${h(status(u.accountStatus))}</span></td><td>${h(u.roleNames)}</td><td>${h(date(u.registeredAt))}</td><td><div class="personal-actions">${button('发放积分','grant-points',u.userId)}${button('授予官方角色','grant-official',u.userId)}</div></td></tr>`))}</div><div class="panel"><h3>商品管理</h3>${table(['商品', '价格 / 库存', '操作'], products.map(p => `<tr><td>${h(p.productName)} <small>(${status(p.productStatus)})</small></td><td>${num(p.pointsPrice)} / ${num(p.stockQuantity)}</td><td>${button('补货', 'restock', p.productId)}${p.productStatus !== 'OFF_SALE' ? button('下架', 'off-sale', p.productId) : ''}</td></tr>`))}</div><div class="panel"><h3>兑换订单</h3>${table(['订单', '用户 / 商品', '状态', '操作'], orders.map(o => `<tr><td>#${h(o.redemptionId)}</td><td>${h(o.nickname)} · ${h(o.productName)} × ${num(o.quantity)}</td><td>${status(o.orderStatus)}</td><td>${o.orderStatus === 'PENDING_PICKUP' ? button('确认发放', 'fulfill', o.redemptionId) : ''}</td></tr>`))}</div><div class="panel"><h3>课程报告</h3><p class="panel-sub">导出路线、用户和点位排行榜 Word 报告。</p><button class="subtle-button" data-action="download-report">下载报告 .docx</button></div></div>`;
+    root.innerHTML = heading('ADMIN WORKSPACE', '管理中心', '审核、积分和商城运营。') + `<div class="admin-stack"><div class="two-col"><div class="panel"><h3>待审核用户 · ${pendingUsers.length}</h3>${pendingUserTable(pendingUsers)}</div><div class="panel"><h3>待审核路线 · ${pendingRoutes.length}</h3>${pendingRouteTable(pendingRoutes)}</div></div><div class="admin-actions"><div class="panel"><h3>添加标签</h3><form id="keyword-form" class="inline-form"><label>标签<input name="name" required maxlength="50" placeholder="例如：自然风景"></label><button class="primary-button">添加</button></form></div><div class="panel"><h3>添加商品</h3><form id="product-form" class="form-grid"><label>名称<input name="name" required maxlength="120"></label><label>积分价格<input name="pointsPrice" type="number" min="1" required></label><label>库存<input name="stock" type="number" min="0" required></label><label>描述<input name="description"></label><details class="wide publish-section"><summary>商品配图</summary><label>图片网址<input name="imageUrl" type="url" placeholder="https://..."></label><label>或上传图片（PNG/JPEG，最大5MB）<input name="imageFile" type="file" accept="image/png,image/jpeg"></label></details><button class="primary-button wide">上架商品</button></form></div></div><div class="panel"><h3>用户管理</h3>${table(['昵称','登录账号','状态','角色','注册时间','操作'], users.map(u=>`<tr><td><strong>${h(u.nickname)}</strong></td><td>${h(u.username)}</td><td><span class="personal-status status-${h(u.accountStatus)}">${h(status(u.accountStatus))}</span></td><td>${h(u.roleNames)}</td><td>${h(date(u.registeredAt))}</td><td><div class="personal-actions">${button('发放积分','grant-points',u.userId)}${button('授予官方角色','grant-official',u.userId)}</div></td></tr>`))}</div><div class="panel"><h3>商品管理</h3>${adminProductTable(products)}</div><div class="panel"><h3>兑换订单</h3>${adminOrderTable(orders)}</div><div class="panel"><h3>课程报告</h3><p class="panel-sub">导出路线、用户和点位排行榜 Word 报告。</p><button class="subtle-button" data-action="download-report">下载报告 .docx</button></div></div>`;
     root.insertAdjacentHTML('beforeend', `<div class="panel catalog-manager"><h3>标签管理</h3><p class="help">停用后不再供新路线选择，已有路线和历史记录保留；可随时恢复。</p>${table(['标签', '状态', '引用路线数', '操作'], labels.map(k => `<tr><td>${h(k.keywordName)}</td><td>${Number(k.active) ? '启用' : '已停用'}</td><td>${num(k.routeCount)}</td><td>${button(Number(k.active) ? '停用' : '恢复', Number(k.active) ? 'label-disable' : 'label-enable', k.keywordId)}</td></tr>`))}</div><div class="panel catalog-manager"><h3>路线使用的点位</h3><p class="help">这里只列出路线实际用过的 POI；停用后从搜索结果中隐藏，历史路线仍保留。</p>${table(['点位', '状态', '引用路线数', '操作'], points.map(p => `<tr><td>${h(p.pointName)}<br><small>${h(p.provider)} · ${h(p.poiId)}</small></td><td>${h(status(p.pointStatus))}</td><td>${num(p.routeCount)}</td><td><button class="mini-button" type="button" data-action="${p.pointStatus === 'ACTIVE' ? 'point-disable' : 'point-enable'}" data-provider="${h(p.provider)}" data-poi-id="${h(p.poiId)}">${p.pointStatus === 'ACTIVE' ? '停用' : '恢复'}</button></td></tr>`))}</div>`);
 
     renderTools('admin');
@@ -739,7 +800,7 @@
     if (action === 'login') { if (!authDialog.open) authDialog.show(); return; }
     if (action === 'load-more-routes') { await loadMoreRoutes(); return; }
     if (action === 'detail') { await showDetail(id); return; }
-    if(action==='card-like'||action==='card-save'){if(!needLogin())return;const endpoint=action==='card-like'?'like':'favorite';const current=await api(`/routes/${id}/interaction`);const selected=endpoint==='like'?current.liked:current.favorited;await api(`/routes/${id}/${endpoint}`,{method:selected?'DELETE':'POST'});await renderRoutes(state.page);return;}
+    if(action==='card-like'||action==='card-save'){if(!needLogin())return;const endpoint=action==='card-like'?'like':'favorite';const current=await api(`/routes/${id}/interaction`);const selected=endpoint==='like'?current.liked:current.favorited;await api(`/routes/${id}/${endpoint}`,{method:selected?'DELETE':'POST'});if(state.view==='my')await renderMy();else if(state.view==='routes')await renderRoutes(state.page);return;}
     if (['label-disable', 'label-enable'].includes(action)) {
       if (!needLogin()) return;
       const active = action.endsWith('-enable');
@@ -931,7 +992,7 @@
       previewCover(); return;
     }
     if (event.target.name === 'coverUrl') { draftCoverUrl = event.target.value.trim(); previewCover(); return; }
-    if (event.target.id !== 'route-kind') return;
+    if (!['route-kind', 'bounty-enabled'].includes(event.target.id)) return;
     syncRewardFields();
   });
 
@@ -970,7 +1031,7 @@
         const file = form.elements.coverFile.files[0];
         if (file) coverUrl = await uploadImage(file);
         const editId = editingRoute?.routeId;
-        const result = await api(editId ? `/routes/${editId}` : '/routes', { method: editId ? 'PUT' : 'POST', body: { title: data.title.trim(), description: data.description.trim(), coverUrl, routeKind: data.routeKind, recommendedMinutes: data.recommendedMinutes ? Number(data.recommendedMinutes) : 60, availableFrom: official ? data.availableFrom : null, availableUntil: official ? data.availableUntil : null, checkinBonusPoints: Number(data.checkinBonusPoints), keywordIds: state.selectedKeywords,
+        const result = await api(editId ? `/routes/${editId}` : '/routes', { method: editId ? 'PUT' : 'POST', body: { title: data.title.trim(), description: data.description.trim(), coverUrl, routeKind: data.routeKind, availableFrom: official ? data.availableFrom : null, availableUntil: official ? data.availableUntil : null, checkinBonusPoints: official || funded ? Number(data.checkinBonusPoints) : 0, keywordIds: state.selectedKeywords,
           points: state.selectedPoints.map(pointId => { const p = state.points.find(x => x.pointId === pointId); return { provider: p.provider, poiId: p.poiId, description: pointContents[pointId]?.description || null, imageUrl: pointContents[pointId]?.imageUrl || null }; }), expectedVersion: editingRoute?.version ?? null,
           rewardTotalSlots: funded ? Number(data.rewardTotalSlots) : null, rewardDeadline: funded ? data.rewardDeadline : null } });
         await refreshMe(); await navigate('my'); toast(`路线 #${result.routeId} 已提交，等待管理员审核${funded ? '；悬赏积分已预扣' : ''}`);
