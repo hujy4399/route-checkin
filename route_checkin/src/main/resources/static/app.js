@@ -327,28 +327,7 @@
     }
   }
 
-  function routeGridColumns() {
-    return Math.max(1, Math.min(10, Math.floor((root.clientWidth + 24) / 254)));
-  }
-
-  function routeGridPageSize(columns) {
-    return columns * Math.max(1, Math.round(10 / columns));
-  }
-
-  new ResizeObserver(() => {
-    const list = root.querySelector('#route-list');
-    if (state.view !== 'routes' || !list) return;
-    const columns = routeGridColumns();
-    list.style.setProperty('--route-columns', columns);
-    const size = routeGridPageSize(columns);
-    if (size !== state.size) {
-      renderRoutes(Math.floor(state.page * state.size / size)).catch(showError);
-    }
-  }).observe(root);
-
   async function renderRoutes(page = 0) {
-    const columns = routeGridColumns();
-    state.size = routeGridPageSize(columns);
     const request = ++routeRequest;
     routeObserver?.disconnect(); routeObserver = null; routeLoading = true;
     state.page = page;
@@ -371,7 +350,7 @@
     if (document.activeElement !== heroSearchInput) heroSearchInput.value = state.query;
     root.innerHTML = heading('EXPLORE ROUTES', state.query ? '搜索结果' : '推荐路线', '', state.query ? `共 ${num(state.totalRoutes)} 条路线` : '') +
       `<form id="search-form" class="route-filters"><label class="filter-field"><span>路线主题</span><select name="keyword" aria-label="按标签筛选"><option value="">全部标签</option>${keywords.map(k => `<option value="${h(k.keywordName)}" ${k.keywordName === state.keyword ? 'selected' : ''}>${h(k.keywordName)}</option>`).join('')}</select></label><label class="filter-field"><span>排列方式</span><select name="sort" aria-label="路线排序">${[['newest','最新发布'],['favorites','收藏最多'],['checkins','打卡最多']].map(([value,label]) => `<option value="${value}" ${state.sort === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label></form>` +
-      (routes.length ? `<div id="route-list" style="--route-columns:${columns}" class="card-grid route-library ${routes.length === 1 ? 'single-route' : routes.length === 2 ? 'two-routes' : ''}">${routes.map(routeCard).join('')}</div>` : empty('还没有符合条件的路线', '换个标签试试，或发布第一条路线。')) +
+      (routes.length ? `<div id="route-list" class="card-grid route-library ${routes.length === 1 ? 'single-route' : routes.length === 2 ? 'two-routes' : ''}">${routes.map(routeCard).join('')}</div>` : empty('还没有符合条件的路线', '换个标签试试，或发布第一条路线。')) +
       `<form id="route-pagination" class="route-pagination"><button type="button" data-page="0" ${state.page===0?'disabled':''}>首页</button><button type="button" data-page="${state.page-1}" ${state.page===0?'disabled':''}>上一页</button><span>第 ${state.totalPages?state.page+1:0} / ${state.totalPages} 页</span><button type="button" data-page="${state.page+1}" ${state.page+1>=state.totalPages?'disabled':''}>下一页</button><button type="button" data-page="${state.totalPages-1}" ${state.page+1>=state.totalPages?'disabled':''}>末页</button><label>跳至<input name="page" type="number" min="1" max="${Math.max(1,state.totalPages)}" value="${state.page+1}" required></label><button ${!state.totalPages?'disabled':''}>跳转</button></form>`;
     routeLoading = false;
   }
